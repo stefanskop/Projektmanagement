@@ -190,3 +190,15 @@ export function startSyncLoop() {
   setInterval(() => scheduleSync(0), 60_000);
   scheduleSync(0);
 }
+
+/** wartet, bis die angegebenen Dateien auf dem Server liegen (für Versand) */
+export async function waitUploaded(ids: string[], timeoutMs = 90000) {
+  const t0 = Date.now();
+  for (;;) {
+    const rows = await ldb.blobs.bulkGet(ids);
+    if (rows.every((r) => !r || r.uploaded)) return true;
+    await syncNow();
+    if (Date.now() - t0 > timeoutMs) throw new Error('Dateien konnten nicht rechtzeitig auf den Server übertragen werden – bitte Verbindung prüfen und erneut senden.');
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}

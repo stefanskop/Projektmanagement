@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate } from 'react-router-dom';
 import { save, remove } from '../db';
 import { api } from '../api';
+import { waitUploaded } from '../sync';
 import { useProjectData, useGlobal, useSettings, addFile, blobToDataUrl, useFileUrl } from '../data';
 import { generateProtocolPdf } from '../pdfgen';
 import { Modal, LazyInput, LazyTextarea, DateInput } from '../components/ui';
@@ -291,28 +292,51 @@ export function SendDialog({ d, protocol, typeName, onClose }: { d: D; protocol:
   const [subject, setSubject] = useState(fillTemplate(settings.mailSubjectTemplate, vars));
   const [body, setBody] = useState(fillTemplate(settings.mailBodyTemplate, vars));
   const [closeIt, setCloseIt] = useState(protocol.status === 'entwurf');
-  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'link' | 'anhang'>('link');
+  const [linkOk, setLinkOk] = useState<boolean | null>(null);
+  const [withAtt, setWithAtt] = useState(true);
+  const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
+  useEffect(() => {
+    api<{ linkAvailable: boolean }>('/api/mail/config')
+      .then((c) => {
+        setLinkOk(c.linkAvailable);
+        if (!c.linkAvailable) setMode('anhang');
+      })
+      .catch(() => setLinkOk(null));
+  }, []);
+  // Anhänge der Einträge dieses Protokolls (Fotos sind bereits im PDF enthalten)
+  const attIds = d.entries
+    .filter((e) => e.protocolId === protocol.id)
+    .flatMap((e) => e.fileIds)
+    .filter((fid) => !d.fileMap.get(fid)?.mime?.startsWith('image/'));
   const send = async () => {
-    setBusy(true);
     setErr('');
     try {
+      setBusy('Erstelle PDF…');
       if (closeIt && protocol.status === 'entwurf')
         await save<Protocol>('protocol', protocol.id, { status: 'abgeschlossen', closedAt: new Date().toISOString(), closedBy: user.id, snapshot: protocol.mode === 'fortlaufend' ? makeSnapshot(protocol, d.itemMap) : null });
       await save<Protocol>('protocol', protocol.id, { sentAt: todayIso() });
       const { blob, filename } = await generateProtocolPdf(protocol.id);
-      const b64 = (await blobToDataUrl(blob)).split(',')[1];
-      const recipients = [...to, ...extra.split(/[,;\s]+/).filter((x) => x.includes('@'))];
-      await api('/api/mail/send', { body: { to: recipients, subject, text: body, attachments: [{ filename, base64: b64 }] } });
-      // versendetes PDF archivieren
-      const fid = await addFile(new File([blob], filename, { type: 'application/pdf' }), protocol.projectId, filename);
+      // versendetes PDF in der Dokumentenverwaltung ablegen
+      const fid = await addFile(new File([blob], filename, { type: 'application/pdf' }), protocol.projectId, filename, { keepOriginal: true });
       await save<Protocol>('protocol', protocol.id, { sentFileIds: [...(protocol.sentFileIds || []), fid] });
-      alert(`Protokoll an ${recipients.length} Empfänger versendet.`);
+      const files = [{ id: fid, filename }, ...(withAtt ? attIds.map((id) => ({ id, filename: d.fileMap.get(id)?.name || 'Anhang' })) : [])];
+      setBusy('Übertrage auf den Server…');
+      await waitUploaded(files.map((f) => f.id));
+      setBusy('Sende…');
+      const recipients = [...to, ...extra.split(/[,;\s]+/).filter((x) => x.includes('@'))];
+      const names: Record<string, string> = {};
+      for (const c of candidates) if (c?.email) names[c.email] = contactName(c);
+      const r = await api<{ sent: number; failed: number; error?: string }>('/api/mail/send', {
+        body: { to: recipients, names, subject, text: body, fileIds: files, mode, projectId: protocol.projectId, protocolId: protocol.id, kind: 'protokoll' },
+      });
+      alert(`Protokoll an ${r.sent} Empfänger versendet${mode === 'link' ? ' (persönliche Links)' : ''}.${r.failed ? `\n${r.failed} fehlgeschlagen: ${r.error}` : ''}`);
       onClose();
     } catch (e: any) {
-      setErr(e.status ? e.message : 'Keine Verbindung zum Server – der Versand ist nur online möglich.');
+      setErr(e.status ? e.message : e.message && !/fetch|network/i.test(e.message) ? e.message : 'Keine Verbindung zum Server – der Versand ist nur online möglich.');
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   };
   return (
@@ -325,8 +349,8 @@ export function SendDialog({ d, protocol, typeName, onClose }: { d: D; protocol:
           <button className="btn" onClick={onClose}>
             Abbrechen
           </button>
-          <button className="btn primary" disabled={busy || (!to.length && !extra)} onClick={send}>
-            {busy ? 'Sende…' : 'Senden'}
+          <button className="btn primary" disabled={!!busy || (!to.length && !extra)} onClick={send}>
+            {busy || 'Senden'}
           </button>
         </>
       }
@@ -354,12 +378,31 @@ export function SendDialog({ d, protocol, typeName, onClose }: { d: D; protocol:
         Text
         <textarea rows={8} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
+      <h3>Versandart</h3>
+      <label className="check" style={{ display: 'flex' }}>
+        <input type="radio" name="mode" disabled={linkOk === false} checked={mode === 'link'} onChange={() => setMode('link')} />
+        <span>
+          <b>Als persönlicher Link</b> – jeder Empfänger erhält eine eigene Mail; nachvollziehbar, wer das Protokoll wann geöffnet hat
+          {linkOk === false && <span className="muted small"> (zuerst unter Einstellungen → E-Mail-Versand die öffentliche Adresse eintragen)</span>}
+        </span>
+      </label>
+      <label className="check" style={{ display: 'flex' }}>
+        <input type="radio" name="mode" checked={mode === 'anhang'} onChange={() => setMode('anhang')} />
+        <span>
+          <b>Als PDF-Anhang</b> – eine Mail an alle (Empfänger im BCC), ohne Lesenachweis
+        </span>
+      </label>
+      {!!attIds.length && (
+        <label className="check">
+          <input type="checkbox" checked={withAtt} onChange={(e) => setWithAtt(e.target.checked)} /> {attIds.length} Anhänge der Einträge mitsenden
+        </label>
+      )}
       {protocol.status === 'entwurf' && (
         <label className="check">
           <input type="checkbox" checked={closeIt} onChange={(e) => setCloseIt(e.target.checked)} /> Protokoll beim Versand abschließen
         </label>
       )}
-      <div className="muted small">Die Empfänger werden im BCC adressiert; eine Kopie geht an das Büro-Postfach. Das versendete PDF wird im Projekt archiviert.</div>
+      <div className="muted small">Das versendete PDF und die E-Mail werden unter „03 Pläne &amp; Dokumente“ abgelegt; eine Kopie geht an das Büro-Postfach.</div>
     </Modal>
   );
 }

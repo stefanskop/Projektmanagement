@@ -314,6 +314,14 @@ function MailTab() {
           <input {...f('from')} placeholder="Skop Bauconsulting GmbH <office@skop-bauconsulting.at>" />
         </label>
       </div>
+      <label className="f">
+        Öffentliche Adresse für Links (Versand „als Link“ mit Lesenachweis)
+        <input {...f('publicUrl')} placeholder="https://skop-bauconsulting.synology.me:8443" />
+      </label>
+      <p className="muted small" style={{ marginTop: -4 }}>
+        Unter dieser Adresse müssen Empfänger die NAS aus dem Internet erreichen (Reverse Proxy mit HTTPS). Jeder Empfänger erhält einen persönlichen Link; jeder Aufruf wird unter „03 Pläne &amp; Dokumente →
+        Gesendete E-Mails“ angezeigt.
+      </p>
       <label className="check">
         <input type="checkbox" checked={!!s.bccSelf} onChange={(e) => setSmtp({ ...s, bccSelf: e.target.checked })} /> Kopie jeder Sendung an das Büro-Postfach
       </label>

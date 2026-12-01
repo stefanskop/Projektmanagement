@@ -81,6 +81,42 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (id, rev)
   );
   `,
+  // 3: Gesendete E-Mails, persönliche Links mit Lesenachweis
+  `
+  CREATE TABLE mails (
+    id TEXT PRIMARY KEY,
+    project_id TEXT,
+    protocol_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'sonstiges',
+    mode TEXT NOT NULL DEFAULT 'anhang',
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    files TEXT NOT NULL DEFAULT '[]',
+    recipients TEXT NOT NULL DEFAULT '[]',
+    sent_by TEXT,
+    sent_by_name TEXT,
+    created_at TEXT NOT NULL,
+    error TEXT
+  );
+  CREATE INDEX mails_project ON mails(project_id, created_at);
+  CREATE TABLE shares (
+    token TEXT PRIMARY KEY,
+    mail_id TEXT,
+    file_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    recipient TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX shares_mail ON shares(mail_id);
+  CREATE TABLE share_access (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    ip TEXT,
+    ua TEXT
+  );
+  CREATE INDEX share_access_token ON share_access(token);
+  `,
 ];
 
 export function migrate() {

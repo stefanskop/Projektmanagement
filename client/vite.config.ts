@@ -53,7 +53,7 @@ export default defineConfig({
       workbox: {
         navigateFallback: '/index.html',
         // Die Kostenverfolgung (/kosten/) ist eine eigene Seite und darf nicht durch die App ersetzt werden
-        navigateFallbackDenylist: [/^\/api\//, /^\/kosten/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/kosten/, /^\/d\//],
         runtimeCaching: [
           {
             urlPattern: ({ request, url }) => request.mode === 'navigate' && url.pathname.startsWith('/kosten'),

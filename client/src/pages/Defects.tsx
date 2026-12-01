@@ -409,6 +409,8 @@ function NoticeDialog({ d, onClose, user }: { d: D; onClose: () => void; user: s
           subject: `${d.project!.name} – Aufforderung zur Mängelbehebung (Frist ${fmtDate(deadline)})`,
           text: `Sehr geehrte Damen und Herren,\n\n${text}\n\nDie Mängelliste finden Sie im Anhang.\n\nMit freundlichen Grüßen\n${user}\n${settings.companyName}`,
           attachments: [{ filename, base64: (await blobToDataUrl(blob)).split(',')[1] }],
+          projectId: d.project!.id,
+          kind: 'maengel',
         },
       });
       // Frist bei den Mängeln setzen und Schreiben archivieren
