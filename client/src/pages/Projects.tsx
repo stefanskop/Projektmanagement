@@ -133,9 +133,6 @@ export function ProjectsPage() {
                 <i className="fa-solid fa-folder-plus" /> Neues Projekt
               </button>
               <div style={{ flex: 1 }} />
-              <a className="btn" style={{ flex: '0 0 auto' }} href="/kosten/">
-                <i className="fa-solid fa-coins" /> Kostenverfolgung
-              </a>
               <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => nav('/einstellungen')}>
                 <i className="fa-solid fa-gear" /> Einstellungen
               </button>

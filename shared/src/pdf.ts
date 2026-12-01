@@ -261,7 +261,8 @@ function hr() {
 function itemBlock(ctx: PdfContext, it: Item, accent: string): any {
   const { settings, protocol, contacts, companies } = ctx;
   const F = settings.pdf.fields;
-  const entries = entriesForItemInProtocol(it, protocol, ctx.entries, ctx.protocols);
+  // neueste Einträge oben (wie in der Bearbeitung)
+  const entries = entriesForItemInProtocol(it, protocol, ctx.entries, ctx.protocols).reverse();
 
   // Kopfzeile: Nummer, Fälligkeit, Status
   const due =

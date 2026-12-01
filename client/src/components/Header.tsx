@@ -77,10 +77,6 @@ export function Header() {
         <div className="grow" />
         <div className="hdr-actions">
           <SyncBadge />
-          <a className="hbtn" href="/kosten/" title="Kostenverfolgung (alle Projekte)">
-            <i className="fa-solid fa-coins" />
-            <span>Kosten</span>
-          </a>
           <Link className="hbtn" to="/" title="Projektliste">
             <i className="fa-solid fa-house" />
             <span>Start</span>

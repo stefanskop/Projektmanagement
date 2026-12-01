@@ -922,6 +922,23 @@
       nav.appendChild(acts);
       return true;
     };
+    // Stammdaten werden nur im Projektmanagement (00 Projektdaten) gepflegt → hier schreibgeschützt
+    const LINKED = ['projNr', 'projekt', 'ag', 'agAdresse', 'bauort'];
+    const lockMeta = () => {
+      if (!(P && P.meta && P.meta.pwProjectId)) return;
+      document.querySelectorAll('input[onchange*="ACT.setMeta("]').forEach((el) => {
+        const k = /setMeta\('([^']+)'/.exec(el.getAttribute('onchange') || '');
+        if (!k || !LINKED.includes(k[1]) || el.dataset.ksLocked) return;
+        el.dataset.ksLocked = '1';
+        el.readOnly = true;
+        el.style.background = '#f1f5f9';
+        el.style.color = '#475569';
+        el.title = 'Wird im Projektmanagement unter „00 Projektdaten“ gepflegt';
+        const lab = el.previousElementSibling;
+        if (lab && !lab.querySelector('.ks-lnk')) lab.insertAdjacentHTML('beforeend', ' <span class="ks-lnk" style="color:#1a4f82;font-weight:600;font-size:10px">(aus 00 Projektdaten)</span>');
+      });
+    };
+    new MutationObserver(lockMeta).observe(document.documentElement, { childList: true, subtree: true });
     const tryMove = () => { if (!moveActions()) setTimeout(tryMove, 300); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tryMove); else tryMove();
   }

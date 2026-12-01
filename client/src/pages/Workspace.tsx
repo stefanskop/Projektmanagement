@@ -9,6 +9,7 @@ import { rememberProject, SyncBadge, useUser } from '../App';
 import { NewProtocol } from './Project';
 import { SketchEditor } from '../components/Sketch';
 import { ProjectTabs } from '../components/ProjectTabs';
+import { CopyProtocolDialog, deleteProtocol } from '../components/ProtocolCopy';
 import { PlanViewer } from '../components/PlanViewer';
 import { AttendeesTab, HeadTab, NextMeetingTab, SendDialog, AdoptDialog } from './Protocol';
 import {
@@ -74,6 +75,8 @@ export function Workspace() {
   const [showClosed, setShowClosed] = usePref('pw.showClosed', true);
   const [creating, setCreating] = useState(false);
   const [dialog, setDialog] = useState<'' | 'daten' | 'senden' | 'uebernehmen'>('');
+  const [menu, setMenu] = useState<string | null>(null);
+  const [copyOf, setCopyOf] = useState<Protocol | null>(null);
   const [busy, setBusy] = useState(false);
 
   const typeKey = sp.get('art') || '';
@@ -101,8 +104,10 @@ export function Workspace() {
   if (!d.project) return <div className="empty">Projekt nicht gefunden (evtl. noch nicht synchronisiert).</div>;
   const project = d.project;
   const locked = protocol ? isProtocolLocked(protocol) : false;
+  const protocolSel = protocol;
 
-  const close = async () => {
+  const close = async (target?: Protocol) => {
+    const protocol = target || protocolSel;
     if (!protocol) return;
     if (!confirm(protocol.mode === 'fortlaufend' ? 'Protokoll abschließen? Die Inhalte werden danach gesperrt.' : 'Protokoll als abgeschlossen markieren?')) return;
     await save<Protocol>('protocol', protocol.id, {
@@ -112,7 +117,8 @@ export function Workspace() {
       snapshot: protocol.mode === 'fortlaufend' ? makeSnapshot(protocol, d.itemMap) : null,
     });
   };
-  const unlock = async () => {
+  const unlock = async (target?: Protocol) => {
+    const protocol = target || protocolSel;
     if (protocol && confirm('Protokoll wieder freischalten? Änderungen sind danach wieder möglich.')) await save<Protocol>('protocol', protocol.id, { status: 'entwurf', snapshot: null });
   };
   const preview = async () => {
@@ -181,12 +187,12 @@ export function Workspace() {
               ✉ Senden
             </button>
             {protocol.status === 'entwurf' ? (
-              <button className="btn primary" onClick={close}>
+              <button className="btn primary" onClick={() => close()}>
                 Abschließen
               </button>
             ) : (
               (user.role === 'admin' || protocol.mode === 'standard') && (
-                <button className="btn" onClick={unlock}>
+                <button className="btn" onClick={() => unlock()}>
                   🔓 Freischalten
                 </button>
               )
@@ -234,8 +240,52 @@ export function Workspace() {
             {protocols.map((p) => {
               const open = p.itemIds.filter((id) => isOpenStatus(itemInProtocol(d.itemMap.get(id) || ({} as Item), p).status)).length;
               return (
-                <button key={p.id} className={'proto-card' + (protocol?.id === p.id ? ' on' : '')} onClick={() => select({ p: p.id, i: null })}>
+                <div role="button" tabIndex={0} key={p.id} className={'proto-card' + (protocol?.id === p.id ? ' on' : '')} onClick={() => select({ p: p.id, i: null })}>
                   <div className="pc-top">
+                    <span
+                      className="pc-menu"
+                      role="button"
+                      title="Aktionen"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenu(menu === p.id ? null : p.id);
+                      }}
+                    >
+                      <i className="fa-solid fa-ellipsis" />
+                    </span>
+                    {menu === p.id && (
+                      <span className="pc-pop" onClick={(e) => e.stopPropagation()} onMouseLeave={() => setMenu(null)}>
+                        <button onClick={() => (setMenu(null), select({ p: p.id, i: null }), setDialog('daten'))}>
+                          <i className="fa-solid fa-pen" /> Details bearbeiten
+                        </button>
+                        <button onClick={() => (setMenu(null), setCopyOf(p))}>
+                          <i className="fa-regular fa-copy" /> Kopieren
+                        </button>
+                        {p.status === 'entwurf' ? (
+                          <button onClick={() => (setMenu(null), close(p))}>
+                            <i className="fa-solid fa-lock" /> Protokoll abschließen
+                          </button>
+                        ) : (
+                          (user.role === 'admin' || p.mode === 'standard') && (
+                            <button onClick={() => (setMenu(null), unlock(p))}>
+                              <i className="fa-solid fa-lock-open" /> Freischalten
+                            </button>
+                          )
+                        )}
+                        <button onClick={() => (setMenu(null), select({ p: p.id, i: null }), setDialog('senden'))}>
+                          <i className="fa-regular fa-paper-plane" /> PDF senden
+                        </button>
+                        <button
+                          className="danger"
+                          onClick={async () => {
+                            setMenu(null);
+                            if (await deleteProtocol(p)) select({ p: null, i: null });
+                          }}
+                        >
+                          <i className="fa-regular fa-trash-can" /> Löschen
+                        </button>
+                      </span>
+                    )}
                     <span className="pfx">{p.code}</span>
                     <span className="muted small">{p.mode === 'fortlaufend' ? 'Fortlaufend' : 'Standard'}</span>
                   </div>
@@ -253,7 +303,7 @@ export function Workspace() {
                       {p.sentAt && <span title={'versendet ' + fmtDate(p.sentAt)}>✉</span>}
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -281,6 +331,17 @@ export function Workspace() {
       {dialog === 'daten' && protocol && <ProtocolDialog d={d} protocol={protocol} locked={locked} onClose={() => setDialog('')} />}
       {dialog === 'senden' && protocol && <SendDialog d={d} protocol={protocol} typeName={typeName(protocol.typeKey)} onClose={() => setDialog('')} />}
       {dialog === 'uebernehmen' && protocol && <AdoptDialog d={d} protocol={protocol} onClose={() => setDialog('')} />}
+      {copyOf && (
+        <CopyProtocolDialog
+          protocol={copyOf}
+          onClose={() => setCopyOf(null)}
+          onDone={(tpid, prid) => {
+            setCopyOf(null);
+            if (tpid === project.id) select({ art: copyOf.typeKey, p: prid, i: null });
+            else nav(`/p/${tpid}?art=${copyOf.typeKey}&p=${prid}`);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -505,14 +566,15 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
 
       <div className="f-label">Langtext</div>
       <div className="entries">
-        {entries.map((e) => (
-          <EntryBlock key={e.id} d={d} entry={e} editable={!ro && e.protocolId === protocol.id} />
-        ))}
         {!ro && (
-          <button className="btn small" onClick={newEntry}>
+          <button className="btn small" style={{ marginBottom: 8 }} onClick={newEntry}>
             + Eintrag
           </button>
         )}
+        {/* neueste Einträge oben */}
+        {[...entries].reverse().map((e) => (
+          <EntryBlock key={e.id} d={d} entry={e} editable={!ro && e.protocolId === protocol.id} />
+        ))}
       </div>
 
       <div className="fields">
