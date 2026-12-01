@@ -451,6 +451,9 @@ table.list th { background: var(--navy-50); color: #334155; text-transform: uppe
 .sec-card { padding: 14px 18px; margin-bottom: 12px; }
 .card h3 i, .sec-h i { color: var(--brand-2); }
 .kosten-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.kosten-frame.off { position: fixed; left: -200vw; top: 0; width: 100vw; height: 100vh; visibility: hidden; pointer-events: none; }
+.main-ws { position: relative; }
+.kosten-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); background: var(--bg); z-index: 5; }
 /* Startseite wie Kostenverfolgung */
 .app2 > .main.main-start { padding: 0; }
 .start-full { min-height: 100%; background: linear-gradient(135deg, #001d38 0%, #003360 55%, #1a4f82 100%); padding: 6vh 20px 40px; }

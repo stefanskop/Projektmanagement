@@ -9,7 +9,9 @@ export interface SchedulePdfOptions {
   calc: ScheduleCalc;
   companyName: (id: string) => string;
   logoFileId?: string | null;
-  paper: 'A3' | 'A4';
+  paper: Paper;
+  /** alle Vorgänge auf eine Seite (Zeilenhöhe/Schrift werden verkleinert) */
+  onePage?: boolean;
   from: string | null;
   to: string | null;
   critical: boolean;
@@ -27,6 +29,10 @@ const GRID = '#d9dee6';
 const NAVY = '#002E5E';
 const MONTHS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
+export type Paper = 'A4' | 'A3' | 'A2' | 'A1' | 'A0';
+/** Querformat in pt */
+const PAPER: Record<Paper, [number, number]> = { A4: [841.89, 595.28], A3: [1190.55, 841.89], A2: [1683.78, 1190.55], A1: [2383.94, 1683.78], A0: [3370.39, 2383.94] };
+
 const cut = (s: string, width: number, size: number) => {
   const max = Math.floor(width / (size * 0.5));
   return s.length > max ? s.slice(0, Math.max(1, max - 1)) + '…' : s;
@@ -34,11 +40,12 @@ const cut = (s: string, width: number, size: number) => {
 
 export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> {
   const pdfMake = await loadPdfMake();
-  const [W, H] = o.paper === 'A3' ? [1190.55, 841.89] : [841.89, 595.28];
-  const big = o.paper === 'A3';
-  const m = 22;
-  const fs = big ? 7 : 6;
-  const rh = big ? 13 : 11.5;
+  const [W, H] = PAPER[o.paper] || PAPER.A3;
+  // Maßstab gegenüber A3 (Schrift, Zeilen, Ränder wachsen mit dem Format, aber langsamer als die Fläche)
+  const k = { A4: 0.86, A3: 1, A2: 1.25, A1: 1.55, A0: 1.9 }[o.paper] || 1;
+  const m = 22 * k;
+  let fs = 7 * k;
+  let rh = 13 * k;
   const { calc } = o;
   const logo = o.logoFileId ? await imageDataUrl(o.logoFileId) : await defaultLogo();
   const rowOf = (id: string) => calc.map.get(id)?.row;
@@ -46,17 +53,17 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
   // Spalten
   type Col = { k: string; t: string; w: number; align?: 'right' | 'center' };
   const cols: Col[] = [
-    { k: 'nr', t: 'Nr.', w: 18, align: 'right' },
-    { k: 'name', t: 'Vorgangsname', w: big ? 230 : 160 },
-    ...(o.cols.dur ? [{ k: 'dur', t: 'Dauer', w: 38, align: 'right' as const }] : []),
-    ...(o.cols.start ? [{ k: 'start', t: 'Anfang', w: 40 }] : []),
-    ...(o.cols.finish ? [{ k: 'finish', t: 'Ende', w: 40 }] : []),
-    ...(o.cols.preds ? [{ k: 'preds', t: 'Vorgänger', w: 48 }] : []),
-    ...(o.cols.company ? [{ k: 'company', t: 'Firma', w: big ? 100 : 72 }] : []),
-    ...(o.cols.pct ? [{ k: 'pct', t: '%', w: 22, align: 'right' as const }] : []),
+    { k: 'nr', t: 'Nr.', w: 18 * k, align: 'right' },
+    { k: 'name', t: 'Vorgangsname', w: (o.paper === 'A4' ? 190 : 230) * k },
+    ...(o.cols.dur ? [{ k: 'dur', t: 'Dauer', w: fs * 4.6 + 6 * k, align: 'right' as const }] : []),
+    ...(o.cols.start ? [{ k: 'start', t: 'Anfang', w: fs * 5.3 + 6 * k }] : []),
+    ...(o.cols.finish ? [{ k: 'finish', t: 'Ende', w: fs * 5.3 + 6 * k }] : []),
+    ...(o.cols.preds ? [{ k: 'preds', t: 'Vorgänger', w: 48 * k }] : []),
+    ...(o.cols.company ? [{ k: 'company', t: 'Firma', w: (o.paper === 'A4' ? 84 : 100) * k }] : []),
+    ...(o.cols.pct ? [{ k: 'pct', t: '%', w: 22 * k, align: 'right' as const }] : []),
   ];
   const tableW = cols.reduce((n, c) => n + c.w, 0);
-  const gx0 = m + tableW + 4;
+  const gx0 = m + tableW + 4 * k;
   const gx1 = W - m;
 
   // Zeitraum
@@ -73,15 +80,15 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
   const monthEnd = (iso: string) => addDays(`${+iso.slice(5, 7) === 12 ? +iso.slice(0, 4) + 1 : iso.slice(0, 4)}-${String((+iso.slice(5, 7) % 12) + 1).padStart(2, '0')}-01`, -1);
   const top: { a: string; b: string; label: string }[] = [];
   const bottom: { a: string; b: string; label: string }[] = [];
-  const weekly = ppd * 7 >= 15;
-  const monthly = !weekly && ppd * 30 >= 12;
+  const weekly = ppd * 7 >= 15 * k;
+  const monthly = !weekly && ppd * 30 >= 12 * k;
   if (weekly) {
     for (let mm = from.slice(0, 8) + '01'; mm <= to; mm = addDays(monthEnd(mm), 1)) top.push({ a: mm < from ? from : mm, b: monthEnd(mm) > to ? to : monthEnd(mm), label: `${MONTHS[+mm.slice(5, 7) - 1]} ${mm.slice(0, 4)}` });
     let w = addDays(from, -((new Date(from + 'T12:00:00Z').getUTCDay() + 6) % 7));
-    for (; w <= to; w = addDays(w, 7)) bottom.push({ a: w < from ? from : w, b: addDays(w, 6) > to ? to : addDays(w, 6), label: (ppd * 7 >= 26 ? 'KW ' : '') + isoWeek(w) });
+    for (; w <= to; w = addDays(w, 7)) bottom.push({ a: w < from ? from : w, b: addDays(w, 6) > to ? to : addDays(w, 6), label: (ppd * 7 >= 26 * k ? 'KW ' : '') + isoWeek(w) });
   } else {
     for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) top.push({ a: `${y}-01-01` < from ? from : `${y}-01-01`, b: `${y}-12-31` > to ? to : `${y}-12-31`, label: String(y) });
-    if (monthly) for (let mm = from.slice(0, 8) + '01'; mm <= to; mm = addDays(monthEnd(mm), 1)) bottom.push({ a: mm < from ? from : mm, b: monthEnd(mm) > to ? to : monthEnd(mm), label: ppd * 30 >= 18 ? MONTHS[+mm.slice(5, 7) - 1] : MONTHS[+mm.slice(5, 7) - 1][0] });
+    if (monthly) for (let mm = from.slice(0, 8) + '01'; mm <= to; mm = addDays(monthEnd(mm), 1)) bottom.push({ a: mm < from ? from : mm, b: monthEnd(mm) > to ? to : monthEnd(mm), label: ppd * 30 >= 18 * k ? MONTHS[+mm.slice(5, 7) - 1] : MONTHS[+mm.slice(5, 7) - 1][0] });
     else
       for (let mm = from.slice(0, 8) + '01'; mm <= to; ) {
         const q = Math.floor((+mm.slice(5, 7) - 1) / 3);
@@ -92,11 +99,16 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
   }
 
   // Seitenaufteilung
-  const headY = 70;
-  const sh = 11; // Höhe einer Skalenzeile
+  const headY = 70 * k;
+  const sh = 11 * k; // Höhe einer Skalenzeile
   const bodyY = headY + 2 * sh;
-  const bottomY = H - m - 18;
+  const bottomY = H - m - 18 * k;
+  if (o.onePage && o.tasks.length * rh > bottomY - bodyY) {
+    rh = Math.max(4, (bottomY - bodyY) / o.tasks.length);
+    fs = Math.min(fs, rh / 1.75);
+  }
   const perPage = Math.max(5, Math.floor((bottomY - bodyY) / rh));
+  const q = rh / 13; // Maßstab für Balkengeometrie
   const pages: Task[][] = [];
   for (let i = 0; i < o.tasks.length; i += perPage) pages.push(o.tasks.slice(i, i + perPage));
   if (!pages.length) pages.push([]);
@@ -111,18 +123,18 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
     pc = [];
     const cv: any[] = [];
     // Kopf
-    if (logo) pc.push({ image: logo, fit: [120, 38], absolutePosition: { x: m, y: m - 2 } });
-    text(`Terminplan – ${o.schedule.name}`, m + 140, m, { fontSize: 14, bold: true, color: NAVY });
-    text(`${o.project.number ? o.project.number + ' · ' : ''}${o.project.name}${o.project.address ? ' · ' + o.project.address : ''}`, m + 140, m + 18, { fontSize: 9 });
-    if (o.schedule.note) text(cut(o.schedule.note, W - 2 * m - 400, 7.5), m + 140, m + 31, { fontSize: 7.5, color: '#555' });
+    if (logo) pc.push({ image: logo, fit: [120 * k, 38 * k], absolutePosition: { x: m, y: m - 2 * k } });
+    text(`Terminplan – ${o.schedule.name}`, m + 140 * k, m, { fontSize: 14 * k, bold: true, color: NAVY });
+    text(`${o.project.number ? o.project.number + ' · ' : ''}${o.project.name}${o.project.address ? ' · ' + o.project.address : ''}`, m + 140 * k, m + 18 * k, { fontSize: 9 * k });
+    if (o.schedule.note) text(cut(o.schedule.note, W - 2 * m - 400 * k, 7.5 * k), m + 140 * k, m + 31 * k, { fontSize: 7.5 * k, color: '#555' });
     pc.push({
-      absolutePosition: { x: W - m - 260, y: m },
+      absolutePosition: { x: W - m - 260 * k, y: m },
       table: {
-        widths: [260],
+        widths: [260 * k],
         body: [
-          [{ text: `Stand: ${fmtDate(stand)}`, alignment: 'right', fontSize: 9, bold: true }],
-          [{ text: `Projektzeitraum: ${fmtDate(calc.start)} – ${fmtDate(calc.finish)} (${calc.cal.workdaysIncl(calc.start, calc.finish)} Arbeitstage)`, alignment: 'right', fontSize: 7.5 }],
-          ...(o.schedule.baselineAt && o.baseline ? [[{ text: `Basisplan vom ${fmtDate(o.schedule.baselineAt)}`, alignment: 'right', fontSize: 7.5, color: '#666' }]] : []),
+          [{ text: `Stand: ${fmtDate(stand)}`, alignment: 'right', fontSize: 9 * k, bold: true }],
+          [{ text: `Projektzeitraum: ${fmtDate(calc.start)} – ${fmtDate(calc.finish)} (${calc.cal.workdaysIncl(calc.start, calc.finish)} Arbeitstage)`, alignment: 'right', fontSize: 7.5 * k }],
+          ...(o.schedule.baselineAt && o.baseline ? [[{ text: `Basisplan vom ${fmtDate(o.schedule.baselineAt)}`, alignment: 'right', fontSize: 7.5 * k, color: '#666' }]] : []),
         ],
       },
       layout: 'noBorders',
@@ -139,13 +151,13 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
       const a = clamp(X(s.a)),
         b = clamp(X(s.b) + ppd);
       cv.push({ type: 'line', x1: a, y1: headY, x2: a, y2: headY + sh, lineWidth: 0.4, lineColor: '#b8c2cf' });
-      if (b - a > 20) text(cut(s.label, b - a - 4, fs), a + 3, headY + 2, { bold: true });
+      if (b - a > 20) text(cut(s.label, b - a - 4, fs), a + 3 * k, headY + (sh - fs * 1.15) / 2, { bold: true });
     }
     for (const s of bottom) {
       const a = clamp(X(s.a)),
         b = clamp(X(s.b) + ppd);
       cv.push({ type: 'line', x1: a, y1: headY + sh, x2: a, y2: headY + 2 * sh, lineWidth: 0.4, lineColor: '#b8c2cf' });
-      if (b - a > 8) text(cut(s.label, b - a - 2, fs - 0.5), a + 2, headY + sh + 2, { fontSize: fs - 0.5 });
+      if (b - a > 8) text(cut(s.label, b - a - 2, fs - 0.5), a + 2 * k, headY + sh + (sh - (fs - 0.5) * 1.15) / 2, { fontSize: fs - 0.5 });
     }
     cv.push({ type: 'line', x1: gx0 - 2, y1: headY + sh, x2: W - m, y2: headY + sh, lineWidth: 0.4, lineColor: '#b8c2cf' });
     const bodyH = rows.length * rh;
@@ -205,8 +217,8 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
           bb = X(t.baseline.finish) + ppd;
         if (t.milestone) {
           const mx = bb;
-          if (mx >= gx0 && mx <= gx1) cv.push({ type: 'polyline', closePath: true, color: '#9aa4b1', lineColor: '#9aa4b1', points: [{ x: mx, y: y + rh - 5 }, { x: mx + 2.5, y: y + rh - 2.5 }, { x: mx, y: y + rh }, { x: mx - 2.5, y: y + rh - 2.5 }] });
-        } else if (bb > gx0 && ba < gx1) cv.push({ type: 'rect', x: clamp(ba), y: y + rh - 3.2, w: Math.max(0.8, clamp(bb) - clamp(ba)), h: 2, color: '#9aa4b1' });
+          if (mx >= gx0 && mx <= gx1) cv.push({ type: 'polyline', closePath: true, color: '#9aa4b1', lineColor: '#9aa4b1', points: [{ x: mx, y: y + rh - 5 * q }, { x: mx + 2.5 * q, y: y + rh - 2.5 * q }, { x: mx, y: y + rh }, { x: mx - 2.5 * q, y: y + rh - 2.5 * q }] });
+        } else if (bb > gx0 && ba < gx1) cv.push({ type: 'rect', x: clamp(ba), y: y + rh - 3.2 * q, w: Math.max(0.8, clamp(bb) - clamp(ba)), h: 2 * q, color: '#9aa4b1' });
       }
       if (c.inactive) return;
       if (c.summary) {
@@ -214,9 +226,9 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
           const a = clamp(xa),
             b = clamp(xb);
           const col = crit ? RED_D : '#222';
-          cv.push({ type: 'rect', x: a, y: y + 3, w: Math.max(1, b - a), h: 2.6, color: col });
-          if (xa >= gx0) cv.push({ type: 'polyline', closePath: true, color: col, lineColor: col, points: [{ x: a, y: y + 3 }, { x: a + 3, y: y + 3 }, { x: a, y: y + 8 }] });
-          if (xb <= gx1) cv.push({ type: 'polyline', closePath: true, color: col, lineColor: col, points: [{ x: b, y: y + 3 }, { x: b - 3, y: y + 3 }, { x: b, y: y + 8 }] });
+          cv.push({ type: 'rect', x: a, y: y + 3 * q, w: Math.max(1, b - a), h: 2.6 * q, color: col });
+          if (xa >= gx0) cv.push({ type: 'polyline', closePath: true, color: col, lineColor: col, points: [{ x: a, y: y + 3 * q }, { x: a + 3 * q, y: y + 3 * q }, { x: a, y: y + 8 * q }] });
+          if (xb <= gx1) cv.push({ type: 'polyline', closePath: true, color: col, lineColor: col, points: [{ x: b, y: y + 3 * q }, { x: b - 3 * q, y: y + 3 * q }, { x: b, y: y + 8 * q }] });
         }
       } else if (c.milestone) {
         const mx = xb;
@@ -229,10 +241,10 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
       } else if (xb > gx0 && xa < gx1) {
         const a = clamp(xa),
           b = clamp(xb);
-        const by = y + 2.5,
-          bh = rh - (o.baseline && t.baseline ? 6.5 : 5);
+        const by = y + 2.5 * q,
+          bh = rh - (o.baseline && t.baseline ? 6.5 : 5) * q;
         cv.push({ type: 'rect', x: a, y: by, w: Math.max(0.8, b - a), h: bh, color: crit ? RED : BLUE, lineColor: crit ? RED_D : BLUE_D, lineWidth: 0.4 });
-        if (c.percent > 0) cv.push({ type: 'rect', x: a, y: by + bh / 2 - 1, w: Math.max(0.5, (b - a) * (c.percent / 100)), h: 2, color: crit ? RED_D : BLUE_D });
+        if (c.percent > 0) cv.push({ type: 'rect', x: a, y: by + bh / 2 - q, w: Math.max(0.5, (b - a) * (c.percent / 100)), h: 2 * q, color: crit ? RED_D : BLUE_D });
         const lbl = t.companyId ? o.companyName(t.companyId) : '';
         if (lbl && b + 3 < gx1 - 10) text(cut(lbl, gx1 - b - 4, fs - 0.8), b + 3, y + (rh - (fs - 0.8) * 1.15) / 2, { fontSize: fs - 0.8, color: '#555' });
       }
@@ -272,10 +284,10 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
             tip = 'l';
           }
           if (pts.some((p) => p.x < gx0 || p.x > gx1)) continue;
-          cv.push({ type: 'polyline', points: pts, lineWidth: 0.45, lineColor: lc });
+          cv.push({ type: 'polyline', points: pts, lineWidth: 0.45 * Math.max(1, q), lineColor: lc });
           const e = pts[pts.length - 1];
           const s = tip === 'r' ? -1 : 1;
-          cv.push({ type: 'polyline', closePath: true, color: lc, lineColor: lc, lineWidth: 0.3, points: [e, { x: e.x + s * 3, y: e.y - 1.6 }, { x: e.x + s * 3, y: e.y + 1.6 }] });
+          cv.push({ type: 'polyline', closePath: true, color: lc, lineColor: lc, lineWidth: 0.3, points: [e, { x: e.x + s * 3 * q, y: e.y - 1.6 * q }, { x: e.x + s * 3 * q, y: e.y + 1.6 * q }] });
         }
       }
     }
@@ -298,11 +310,11 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
   });
 
   const legend = (cur: number, total: number) => ({
-    margin: [m, 4, m, 0],
+    margin: [m, 4 * k, m, 0],
     columns: [
       {
         width: '*',
-        fontSize: 6.5,
+        fontSize: 6.5 * k,
         color: '#444',
         text: [
           { text: '■ ', color: BLUE },
@@ -317,14 +329,14 @@ export async function generateSchedulePdf(o: SchedulePdfOptions): Promise<Blob> 
           'arbeitsfrei (Wochenende, Feiertage, Weihnachtspause)',
         ],
       },
-      { width: 'auto', fontSize: 6.5, color: '#666', text: `Seite ${cur} / ${total}` },
+      { width: 'auto', fontSize: 6.5 * k, color: '#666', text: `Seite ${cur} / ${total}` },
     ],
   });
 
   const doc = {
     pageSize: { width: W, height: H },
     pageOrientation: 'landscape',
-    pageMargins: [m, m, m, 26],
+    pageMargins: [m, m, m, 26 * k],
     defaultStyle: { font: 'Roboto', fontSize: fs, lineHeight: 1 },
     info: { title: `Terminplan ${o.schedule.name}` },
     footer: legend,

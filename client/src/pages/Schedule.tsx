@@ -5,7 +5,7 @@ import { save, remove } from '../db';
 import { useProjectData, useGlobal, useSettings, addFile } from '../data';
 import { Modal, DateInput } from '../components/ui';
 import { rememberProject } from '../App';
-import { generateSchedulePdf, type SchedulePdfOptions } from '../schedulepdf';
+import { generateSchedulePdf, type SchedulePdfOptions, type Paper } from '../schedulepdf';
 import {
   computeSchedule,
   sortTasks,
@@ -1898,7 +1898,10 @@ function PdfDialog(p: {
       <div className="grid3">
         <label className="f">
           Format
-          <select value={o.paper} onChange={(e) => setO({ ...o, paper: e.target.value as 'A3' | 'A4' })}>
+          <select value={o.paper} onChange={(e) => setO({ ...o, paper: e.target.value as Paper })}>
+            <option value="A0">A0 quer (Plotter)</option>
+            <option value="A1">A1 quer (Plotter)</option>
+            <option value="A2">A2 quer</option>
             <option value="A3">A3 quer</option>
             <option value="A4">A4 quer</option>
           </select>
@@ -1934,6 +1937,9 @@ function PdfDialog(p: {
         </label>
         <label className="check">
           <input type="checkbox" checked={o.collapsed} onChange={(e) => setO({ ...o, collapsed: e.target.checked })} /> Zugeklappte Sammelvorgänge wie am Bildschirm
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!o.onePage} onChange={(e) => setO({ ...o, onePage: e.target.checked })} /> Alle Vorgänge auf eine Seite (Zeilen werden bei Bedarf verkleinert)
         </label>
       </div>
       <label className="check" style={{ marginTop: 8 }}>

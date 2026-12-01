@@ -199,6 +199,7 @@
     if (START.isOpen) START.render();
     KS.deepLink();
     KS.firms.init();
+    if (KS.embed) KS.toParent({ type: 'pw-kosten-ready' });
     setInterval(() => KS.sync(), POLL_MS);
     window.addEventListener('online', () => KS.sync());
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') KS.sync(); });
@@ -750,6 +751,15 @@
   };
 
   /* ---------------- Aufruf aus dem Projektmanagement: /kosten/?pw=<Projekt>&nr=…&name=… ---------------- */
+  KS.toParent = function (msg) { try { if (window.parent !== window) window.parent.postMessage(msg, location.origin); } catch (e) { } };
+  // Eingebettet: das Projektmanagement schaltet das Projekt per Nachricht um (ohne Neuladen)
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.type !== 'pw-open') return;
+    const pw = new URLSearchParams(e.data.query || '').get('pw');
+    if (pw && P && P.meta && P.meta.pwProjectId === pw && !(START && START.isOpen)) { KS.toParent({ type: 'pw-kosten-opened', pid: pw }); return; }
+    history.replaceState(null, '', '/kosten/?' + e.data.query);
+    KS.deepLink();
+  });
   KS.deepLink = function () {
     const q = new URLSearchParams(location.search);
     const pw = q.get('pw');
@@ -775,6 +785,7 @@
     }
     if (START.isOpen) START.close();
     PRJ.open(p.id);
+    KS.toParent({ type: 'pw-kosten-opened', pid: pw });
     KS.renderBack();
     KS.soon();
     setTimeout(() => KS.metaSync(), 300);

@@ -12,7 +12,7 @@ import { Workspace } from './pages/Workspace';
 import { ImportPage } from './pages/Import';
 import { PlansPage } from './pages/Plans';
 import { DefectsPage } from './pages/Defects';
-import { KostenPage } from './pages/Kosten';
+import { KostenPage, KostenHost } from './pages/Kosten';
 import { SchedulePage } from './pages/Schedule';
 import { ProjectContactsPage } from './pages/ProjectContacts';
 import { useProjects } from './data';
@@ -129,6 +129,7 @@ export function App() {
               />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
+            <KostenHost />
           </Main>
         </div>
       </BrowserRouter>
@@ -143,7 +144,7 @@ function HeaderUnlessStart() {
 
 function Main({ children }: { children: React.ReactNode }) {
   const loc = useLocation();
-  return <main className={'main' + (/^\/p\/[^/]+(\/plaene|\/maengel|\/kosten)?\/?$/.test(loc.pathname) ? ' main-ws' : loc.pathname === '/' ? ' main-start' : '')}>{children}</main>;
+  return <main className={'main' + (/^\/p\/[^/]+(\/plaene|\/maengel|\/kosten|\/termine)?\/?$/.test(loc.pathname) ? ' main-ws' : loc.pathname === '/' ? ' main-start' : '')}>{children}</main>;
 }
 
 export function SyncBadge() {
