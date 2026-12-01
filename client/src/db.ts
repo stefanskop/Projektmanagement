@@ -61,7 +61,23 @@ export function onLocalWrite(fn: () => void) {
 /** Änderung lokal speichern und zur Synchronisation vormerken */
 export async function save<T extends AnyRecord>(type: RecordType, id: string | null, set: Partial<T>, projectId?: string | null): Promise<string> {
   const rid = id || uuid();
+  await ldb.transaction('rw', ldb.records, ldb.outbox, () => saveInTx(type, rid, set, projectId));
+  afterWrite();
+  return rid;
+}
+
+/** viele Änderungen in einem Schritt (z.B. Import) */
+export async function saveMany(list: { type: RecordType; id: string | null; set: Record<string, unknown>; projectId?: string | null }[]): Promise<string[]> {
+  const ids = list.map((x) => x.id || uuid());
   await ldb.transaction('rw', ldb.records, ldb.outbox, async () => {
+    for (const [i, x] of list.entries()) await saveInTx(x.type, ids[i], x.set as any, x.projectId);
+  });
+  afterWrite();
+  return ids;
+}
+
+async function saveInTx<T extends AnyRecord>(type: RecordType, rid: string, set: Partial<T>, projectId?: string | null) {
+  {
     const existing = await ldb.records.get(rid);
     const now = new Date().toISOString();
     const pid = projectId ?? existing?.projectId ?? (type === 'project' ? rid : null);
@@ -78,9 +94,7 @@ export async function save<T extends AnyRecord>(type: RecordType, id: string | n
       }
     }
     await ldb.outbox.add({ mid: uuid(), id: rid, type, projectId: pid, baseRev: existing?.rev || 0, set: setWithCreate as any, ops, ts: now });
-  });
-  afterWrite();
-  return rid;
+  }
 }
 
 export async function remove(type: RecordType, id: string) {

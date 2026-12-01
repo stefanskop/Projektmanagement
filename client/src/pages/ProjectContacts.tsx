@@ -7,6 +7,8 @@ import { rememberProject } from '../App';
 import { CompanyForm, ContactForm } from './Contacts';
 import { LazyInput } from '../components/ui';
 import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
+import { ContactImportDialog } from '../components/ContactImport';
+import { TradeListDialog } from '../components/TradeList';
 import { contactName, fmtDate, todayIso, type Company, type Contact, type Project } from '../../../shared/src/index';
 
 const letterOf = (s: string) => {
@@ -33,6 +35,8 @@ export function ProjectContactsPage() {
   const [editCompany, setEditCompany] = useState<Partial<Company> | null>(null);
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [busy, setBusy] = useState('');
+  const [imp, setImp] = useState(false);
+  const [tradeList, setTradeList] = useState(false);
   useEffect(() => {
     if (pid) rememberProject(pid);
   }, [pid]);
@@ -259,6 +263,12 @@ export function ProjectContactsPage() {
             <button className="btn green" onClick={exportXlsx} disabled={!!busy || !project.participants.length}>
               <i className="fa-solid fa-file-excel" /> XLSX
             </button>
+            <button className="btn" onClick={() => setImp(true)} title="Kontaktliste (PDF, z.B. aus Baumaster), Outlook-Visitenkarten (.vcf) oder Outlook-CSV einlesen">
+              <i className="fa-solid fa-file-import" /> Import
+            </button>
+            <button className="btn" onClick={() => setTradeList(true)} title="Liste aller Firmen eines Gewerks (z.B. alle Maler)">
+              <i className="fa-solid fa-list-check" /> Gewerkeliste
+            </button>
             <button className="btn" onClick={() => setEditContact({})}>
               <i className="fa-solid fa-user-plus" /> Kontakt
             </button>
@@ -345,6 +355,8 @@ export function ProjectContactsPage() {
           }}
         />
       )}
+      {imp && <ContactImportDialog project={project} onClose={() => setImp(false)} />}
+      {tradeList && <TradeListDialog project={project} onClose={() => setTradeList(false)} />}
     </>
   );
 }

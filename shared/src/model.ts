@@ -101,6 +101,7 @@ export interface Company extends BaseRecord {
   trade?: string; // Gewerk der Firma (Vorgabe)
   phone?: string;
   email?: string;
+  web?: string;
   note?: string;
 }
 
@@ -112,6 +113,7 @@ export interface Contact extends BaseRecord {
   lastName: string;
   function?: string; // Standard-Gewerk/Funktion
   phone?: string;
+  mobile?: string;
   email?: string;
 }
 

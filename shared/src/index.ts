@@ -6,3 +6,4 @@ export * from './pdf';
 export * from './baumaster';
 export * from './pdfDefects';
 export * from './schedule';
+export * from './contactimport';

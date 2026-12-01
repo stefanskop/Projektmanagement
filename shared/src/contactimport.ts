@@ -1,0 +1,326 @@
+// Import von Firmen & Kontakten: Kontaktliste als PDF (Baumaster bzw. gleicher Aufbau), Outlook-Visitenkarten (vCard .vcf), Outlook-CSV
+import type { PdfPage } from './baumaster';
+
+export interface ImpPerson {
+  title?: string;
+  firstName: string;
+  lastName: string;
+  function?: string;
+  email?: string;
+  phone?: string;
+  mobile?: string;
+}
+export interface ImpCompany {
+  name: string; // '' = ohne Firma
+  trade?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  uid?: string;
+  web?: string;
+  persons: ImpPerson[];
+}
+
+const clean = (s?: string) => (s || '').replace(/\s+/g, ' ').trim();
+const TITLES = /^(Ing\.|DI|Dipl\.-Ing\.|Dipl\.Ing\.|Mag\.|Dr\.|Bmstr\.|BM|Prof\.|MSc|BSc|MBA|Arch\.|DI\(FH\)|Ing|Mag\.a|Dr\.in)$/i;
+
+/** "Dipl.-Ing. Max Muster" → Titel, Vorname, Nachname (Nachname = letztes Wort) */
+export function splitName(full: string): { title: string; firstName: string; lastName: string } {
+  const words = clean(full).split(' ').filter(Boolean);
+  const title: string[] = [];
+  while (words.length > 1 && TITLES.test(words[0])) title.push(words.shift()!);
+  const lastName = words.length > 1 ? words.pop()! : words.pop() || '';
+  return { title: title.join(' '), firstName: words.join(' '), lastName };
+}
+
+// ---------------------------------------------------------------- PDF-Kontaktliste
+/**
+ * Kontaktliste mit den Spalten Firma/Name · Gewerk/Position · E-Mail · Telefon · Adresse
+ * (Baumaster „Kontakte-Liste“). Firmenzeilen stehen am linken Rand, Personen sind eingerückt.
+ */
+export function parseContactListPdf(pages: PdfPage[]): { companies: ImpCompany[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const companies: ImpCompany[] = [];
+  const byName = new Map<string, ImpCompany>();
+  let found = false;
+  for (const pg of pages) {
+    const words = pg.words;
+    // Spaltenköpfe suchen
+    const hName = words.find((w) => /^Firma\/?/.test(w.s));
+    if (!hName) continue;
+    // weitere Spaltenköpfe in derselben Zeile wie „Firma/Name“
+    const head = (re: RegExp) => words.find((w) => Math.abs(w.y - hName.y) < 3 && re.test(w.s));
+    const hTrade = head(/^Gewerk/);
+    const hMail = head(/^E-?$|^E-Mail/);
+    const hTel = head(/^Telefon/);
+    const hAdr = head(/^Adresse/);
+    if (!hName || !hTrade || !hMail || !hTel || !hAdr) continue;
+    found = true;
+    const cols = [hName.x, hTrade.x, hMail.x, hTel.x, hAdr.x];
+    const colOf = (x: number) => (x >= cols[4] - 2 ? 4 : x >= cols[3] - 2 ? 3 : x >= cols[2] - 2 ? 2 : x >= cols[1] - 2 ? 1 : 0);
+    const body = words.filter((w) => w.y > hName.y + 4 && !/^Seite\s*\d/.test(w.s) && !(w.y > pg.height - 40));
+    // Zeilen bilden
+    const lines: { y: number; words: typeof body }[] = [];
+    for (const w of [...body].sort((a, b) => a.y - b.y || a.x - b.x)) {
+      const l = lines.find((l) => Math.abs(l.y - w.y) < 2.5);
+      if (l) l.words.push(w);
+      else lines.push({ y: w.y, words: [w] });
+    }
+    lines.sort((a, b) => a.y - b.y);
+    // Datensätze: neue Zeile in der Namensspalte mit Abstand > 14 pt oder anderer Einrückung
+    type Rec = { indent: number; y: number; lastY: number; cells: string[][] };
+    const recs: Rec[] = [];
+    for (const l of lines) {
+      const ws = l.words.sort((a, b) => a.x - b.x);
+      const first = ws[0];
+      void first;
+      const nameWords = ws.filter((w) => colOf(w.x) === 0);
+      const cur = recs[recs.length - 1];
+      const startsNew = !cur || (nameWords.length > 0 && (l.y - cur.lastY > 14 || Math.abs(nameWords[0].x - cur.indent) > 4));
+      const rec: Rec = startsNew ? { indent: nameWords[0]?.x ?? first.x, y: l.y, lastY: l.y, cells: [[], [], [], [], []] } : cur!;
+      if (startsNew) recs.push(rec);
+      // Zellen zeilenweise sammeln (je Zeile ein Eintrag, damit Umbrüche erkennbar bleiben)
+      // Wörter einer Zelle zusammensetzen; direkt aneinander stehende Teile (z.B. „Dr.-“ „Hans-“) ohne Leerzeichen
+      const perCol: string[] = ['', '', '', '', ''];
+      const lastEnd: number[] = [-99, -99, -99, -99, -99];
+      for (const w of ws) {
+        const c = colOf(w.x);
+        perCol[c] += perCol[c] && w.x - lastEnd[c] > 1.2 ? ' ' + w.s : w.s;
+        lastEnd[c] = w.x + (w.w || 0);
+      }
+      perCol.forEach((p, i) => p && rec.cells[i].push(p));
+      rec.lastY = l.y;
+    }
+    let company: ImpCompany | null = null;
+    for (const r of recs) {
+      const [name, trade, mail, tel, adr] = r.cells;
+      const joinWrap = (parts: string[]) => clean(parts.join(' '));
+      const email = mail.join('').replace(/\s+/g, '');
+      const phone = clean(tel.reduce((s, p) => (s && /^[-/]/.test(p) ? s + p : s ? s + ' ' + p : p), ''));
+      const isCompany = Math.abs(r.indent - cols[0]) <= 4;
+      if (isCompany) {
+        const nm = clean(name.join(' '));
+        if (!nm) continue;
+        const key = nm.toLowerCase();
+        company = byName.get(key) || null; // Firma über Seitenumbruch wiederholt
+        if (!company) {
+          company = { name: nm, trade: joinWrap(trade), email, phone, address: joinWrap(adr), persons: [] };
+          byName.set(key, company);
+          companies.push(company);
+        }
+      } else {
+        const full = clean(name.join(' '));
+        if (!full) continue;
+        if (!company) {
+          company = { name: '', persons: [] };
+          companies.push(company);
+        }
+        const n = splitName(full);
+        const p: ImpPerson = { ...n, function: joinWrap(trade), email, phone };
+        if (!company.persons.some((x) => x.firstName === p.firstName && x.lastName === p.lastName)) company.persons.push(p);
+      }
+    }
+  }
+  if (!found) warnings.push('In der PDF-Datei wurde keine Kontaktliste mit den Spalten „Firma/Name, Gewerk/Position, E-Mail, Telefon, Adresse“ gefunden.');
+  return { companies, warnings };
+}
+
+// ---------------------------------------------------------------- vCard (Outlook-Visitenkarte)
+function decodeQP(s: string, charset: string) {
+  const bytes: number[] = [];
+  const src = s.replace(/=\r?\n/g, '');
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === '=' && /^[0-9A-F]{2}$/i.test(src.substr(i + 1, 2))) {
+      bytes.push(parseInt(src.substr(i + 1, 2), 16));
+      i += 2;
+    } else bytes.push(src.charCodeAt(i) & 255);
+  }
+  try {
+    return new TextDecoder(/1252|latin|8859/i.test(charset) ? 'windows-1252' : 'utf-8').decode(new Uint8Array(bytes));
+  } catch {
+    return String.fromCharCode(...bytes);
+  }
+}
+
+const unesc = (s: string) => s.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1');
+
+export function parseVcards(text: string): ImpCompany[] {
+  // Zeilenumbrüche/Faltungen auflösen (auch Quoted-Printable-Fortsetzungen)
+  const raw = text.replace(/\r\n/g, '\n').replace(/=\n/g, '=\u0000').split('\n');
+  const lines: string[] = [];
+  for (const l of raw) {
+    if (/^[ \t]/.test(l) && lines.length) lines[lines.length - 1] += l.slice(1);
+    else if (lines.length && /=\u0000$/.test(lines[lines.length - 1])) lines[lines.length - 1] = lines[lines.length - 1].replace(/=\u0000$/, '') + l;
+    else lines.push(l);
+  }
+  const cards: Record<string, { params: string; value: string }[]>[] = [];
+  let cur: Record<string, { params: string; value: string }[]> | null = null;
+  for (const l0 of lines) {
+    const l = l0.replace(/\u0000/g, '');
+    if (/^BEGIN:VCARD/i.test(l)) cur = {};
+    else if (/^END:VCARD/i.test(l)) {
+      if (cur) cards.push(cur);
+      cur = null;
+    } else if (cur) {
+      const m = /^(?:[\w-]+\.)?([\w-]+)((?:;[^:]*)?):(.*)$/.exec(l);
+      if (!m) continue;
+      const key = m[1].toUpperCase();
+      let value = m[3];
+      const params = m[2] || '';
+      if (/ENCODING=QUOTED-PRINTABLE|;QUOTED-PRINTABLE/i.test(params)) value = decodeQP(value, (/CHARSET=([\w-]+)/i.exec(params) || [])[1] || 'utf-8');
+      (cur[key] ||= []).push({ params: params.toUpperCase(), value });
+    }
+  }
+  const out = new Map<string, ImpCompany>();
+  for (const c of cards) {
+    const get = (k: string) => c[k]?.[0]?.value || '';
+    const n = get('N').split(';').map(unesc);
+    const fn = unesc(get('FN'));
+    const org = unesc(get('ORG').split(';')[0] || '');
+    let person: ImpPerson | null = null;
+    if (n[0] || n[1]) person = { title: clean(n[3]), firstName: clean([n[1], n[2]].filter(Boolean).join(' ')), lastName: clean(n[0]) };
+    else if (fn && fn !== org) person = { ...splitName(fn) };
+    const tels = c.TEL || [];
+    const tel = (re: RegExp) => tels.find((t) => re.test(t.params))?.value || '';
+    const mobile = tel(/CELL/);
+    const work = tel(/WORK/) || tels.find((t) => !/CELL|FAX/.test(t.params))?.value || '';
+    const emails = (c.EMAIL || []).map((e) => e.value.trim()).filter(Boolean);
+    const adrRec = (c.ADR || []).find((a) => /WORK/.test(a.params)) || (c.ADR || [])[0];
+    let address = '';
+    if (adrRec) {
+      const a = adrRec.value.split(';').map(unesc);
+      // PO;ext;Straße;Ort;Region;PLZ;Land
+      address = clean([a[2], [a[5], a[3]].filter(Boolean).join(' '), a[6]].filter((x) => clean(x)).join(', '));
+    }
+    const key = org.toLowerCase();
+    const co = out.get(key) || { name: org, persons: [] as ImpPerson[] };
+    out.set(key, co);
+    if (org && !co.address && address) co.address = address;
+    if (org && !co.web && get('URL')) co.web = get('URL');
+    if (person) {
+      co.persons.push({ ...person, function: clean(unesc(get('TITLE')) || unesc(get('ROLE'))), email: emails[0] || '', phone: clean(work), mobile: clean(mobile) });
+    } else if (org) {
+      co.email ||= emails[0] || '';
+      co.phone ||= clean(work || mobile);
+    }
+  }
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------- Outlook-CSV
+function parseCsv(text: string): string[][] {
+  const sep = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  const rows: string[][] = [];
+  let row: string[] = [],
+    cell = '',
+    q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') q = false;
+      else cell += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+/** Outlook „Exportieren → CSV“ (deutsche oder englische Spaltennamen) */
+export function parseOutlookCsv(text: string): ImpCompany[] {
+  const rows = parseCsv(text.replace(/^﻿/, ''));
+  if (rows.length < 2) return [];
+  const h = rows[0].map((x) => x.trim().toLowerCase());
+  const col = (...names: string[]) => names.map((n) => h.indexOf(n.toLowerCase())).find((i) => i >= 0) ?? -1;
+  const ix = {
+    title: col('Anrede', 'Titel', 'Title'),
+    first: col('Vorname', 'First Name'),
+    middle: col('Weitere Vornamen', 'Middle Name'),
+    last: col('Nachname', 'Last Name'),
+    company: col('Firma', 'Company'),
+    job: col('Position', 'Job Title'),
+    dept: col('Abteilung', 'Department'),
+    mail: col('E-Mail-Adresse', 'E-mail Address', 'E-Mail Address'),
+    tel: col('Telefon geschäftlich', 'Business Phone'),
+    mobile: col('Mobiltelefon', 'Mobile Phone'),
+    street: col('Straße geschäftlich', 'Business Street'),
+    zip: col('Postleitzahl geschäftlich', 'Business Postal Code'),
+    city: col('Ort geschäftlich', 'Business City'),
+    country: col('Land/Region geschäftlich', 'Business Country/Region'),
+    web: col('Webseite', 'Web Page'),
+    cat: col('Kategorien', 'Categories'),
+  };
+  if (ix.last < 0 && ix.company < 0) return [];
+  const out = new Map<string, ImpCompany>();
+  for (const r of rows.slice(1)) {
+    const g = (i: number) => (i >= 0 ? clean(r[i]) : '');
+    const org = g(ix.company);
+    const key = org.toLowerCase();
+    const co = out.get(key) || { name: org, persons: [] as ImpPerson[] };
+    out.set(key, co);
+    const address = [g(ix.street), [g(ix.zip), g(ix.city)].filter(Boolean).join(' '), g(ix.country)].filter(Boolean).join(', ');
+    if (org && address && !co.address) co.address = address;
+    if (org && g(ix.web) && !co.web) co.web = g(ix.web);
+    if (org && g(ix.cat) && !co.trade) co.trade = g(ix.cat);
+    if (g(ix.first) || g(ix.last))
+      co.persons.push({
+        title: /^(herr|frau|mr\.?|mrs\.?|ms\.?)$/i.test(g(ix.title)) ? '' : g(ix.title),
+        firstName: [g(ix.first), g(ix.middle)].filter(Boolean).join(' '),
+        lastName: g(ix.last),
+        function: g(ix.job) || g(ix.dept),
+        email: g(ix.mail),
+        phone: g(ix.tel),
+        mobile: g(ix.mobile),
+      });
+    else if (org) {
+      co.email ||= g(ix.mail);
+      co.phone ||= g(ix.tel);
+    }
+  }
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------- Gewerke
+/** "Elektriker, HKLS Installationen" → ["Elektriker", "HKLS Installationen"] */
+export function tradesOf(s?: string | null) {
+  return (s || '')
+    .split(/\s*[,;/]\s*|\s+\+\s+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+/** Text aus einem Firmenverzeichnis (FirmenABC, WKO, Herold, Impressum) → Kontaktdaten */
+export function parsePastedCompany(text: string) {
+  const t = text.replace(/\r/g, '');
+  const email = (t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [])[0] || '';
+  const web = (t.match(/\b(?:https?:\/\/)?(?:www\.)[\w-]+(?:\.[\w-]+)+(?:\/[^\s]*)?/i) || [])[0] || '';
+  const uid = ((t.match(/\bATU\s?\d{8}\b/i) || [])[0] || '').replace(/\s/g, '').toUpperCase();
+  const fn = (t.match(/\bFN\s?\d{1,6}\s?[a-z]\b/i) || [])[0] || '';
+  const phone = clean((t.match(/(?:Tel(?:efon)?\.?:?\s*)?((?:\+43|0043|0)[\d\s/()-]{6,})/i) || [])[1] || '');
+  // Adresse: Zeile mit Straße + Hausnummer und Zeile/Teil mit 4-stelliger PLZ
+  const lines = t.split('\n').map(clean).filter(Boolean);
+  let address = '';
+  const plz = lines.findIndex((l) => /\b\d{4}\s+[A-ZÄÖÜ][\wäöüß.\- ]+/.test(l) && !/@|tel|fax/i.test(l));
+  if (plz >= 0) {
+    const l = lines[plz];
+    if (/\d+[a-z]?\s*,?\s*\d{4}\s/.test(l)) address = l;
+    else if (plz > 0 && /\d/.test(lines[plz - 1]) && !/@|tel|fax/i.test(lines[plz - 1])) address = `${lines[plz - 1]}, ${l}`;
+    else address = l;
+  }
+  return { email, web, uid, fn, phone, address: address.replace(/^Adresse:?\s*/i, '') };
+}
