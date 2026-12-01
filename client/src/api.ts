@@ -48,9 +48,13 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const res = await fetch(path, { method: opts.method || (body ? 'POST' : 'GET'), headers, body, signal: opts.signal });
   if (!res.ok) {
     let msg = res.statusText;
+    let code = '';
     try {
-      msg = (await res.json()).error || msg;
+      const j = await res.json();
+      msg = j.error || msg;
+      code = j.code || '';
     } catch {}
+    if (res.status === 403 && code === '2fa-setup') window.dispatchEvent(new Event('pw-2fa-setup'));
     if (res.status === 401 && token) window.dispatchEvent(new Event('pw-unauthorized'));
     throw new ApiError(res.status, msg);
   }

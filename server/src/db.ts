@@ -117,6 +117,28 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX share_access_token ON share_access(token);
   `,
+  // 4: Zwei-Faktor-Anmeldung (TOTP), Geräte, Anmeldeprotokoll
+  `
+  ALTER TABLE users ADD COLUMN totp_secret TEXT;
+  ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN totp_pending TEXT;
+  ALTER TABLE users ADD COLUMN totp_recovery TEXT;
+  ALTER TABLE users ADD COLUMN totp_last INTEGER;
+  ALTER TABLE tokens ADD COLUMN ip TEXT;
+  ALTER TABLE tokens ADD COLUMN ua TEXT;
+  ALTER TABLE tokens ADD COLUMN mfa INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE login_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    email TEXT,
+    user_id TEXT,
+    ip TEXT,
+    ua TEXT,
+    ok INTEGER NOT NULL,
+    info TEXT
+  );
+  CREATE INDEX login_log_ts ON login_log(ts);
+  `,
 ];
 
 export function migrate() {

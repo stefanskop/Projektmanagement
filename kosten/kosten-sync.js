@@ -571,6 +571,7 @@
       <div class="ks-muted" style="margin-bottom:14px">Anmeldung mit dem Konto des Projektmanagements</div>
       <label>E-Mail<input type="email" name="email" autocomplete="username" required value="${h((KS.storedUser() || {}).email || '')}"></label>
       <label>Passwort<input type="password" name="password" autocomplete="current-password" required></label>
+      <label id="ks-code" style="display:none">Bestätigungscode aus Google Authenticator<input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"></label>
       <div class="ks-err" id="ks-login-err"></div>
       <button class="ks-btn pri" type="submit">Anmelden</button>
       ${KS.booted ? '' : '<button class="ks-btn" type="button" id="ks-offline">Ohne Anmeldung nur in diesem Browser arbeiten</button>'}
@@ -581,7 +582,10 @@
       ev.preventDefault();
       const err = el.querySelector('#ks-login-err'); err.textContent = '';
       try {
-        const r = await api('/api/login', { body: { email: f.email.value.trim(), password: f.password.value, device: 'Kostenverfolgung · ' + (navigator.platform || 'Browser') }, login: true });
+        const codeBox = el.querySelector('#ks-code');
+        const needCode = codeBox.style.display !== 'none';
+        const r = await api('/api/login', { body: { email: f.email.value.trim(), password: f.password.value, code: needCode ? f.code.value.trim() : undefined, device: 'Kostenverfolgung · ' + (navigator.platform || 'Browser') }, login: true });
+        if (r.need2fa) { codeBox.style.display = ''; f.code.required = true; f.code.focus(); err.textContent = 'Bitte den 6-stelligen Code aus der App eingeben.'; return; }
         ls.set(LS_TOKEN, r.token); ls.set(LS_USER, JSON.stringify(r.user));
         location.reload();
       } catch (e) { err.textContent = e instanceof ApiError ? e.message : 'Server nicht erreichbar'; }

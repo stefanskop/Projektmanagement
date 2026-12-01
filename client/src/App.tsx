@@ -38,6 +38,7 @@ export function rememberProject(id: string) {
   } catch {}
 }
 import { ContactsPage } from './pages/Contacts';
+import { ForcedSetup, type Security } from './components/Security';
 import { SettingsPage } from './pages/Settings';
 
 const UserCtx = createContext<UserInfo | null>(null);
@@ -49,33 +50,61 @@ export function App() {
     if (u && getToken()) openUserDb(u.id);
     return u && getToken() ? u : null;
   });
+  const [mustSetup, setMustSetup] = useState(false);
 
   useEffect(() => {
     if (!user) return;
     startSyncLoop();
     // Benutzerdaten auffrischen (z.B. Rollenänderung)
-    api<{ user: UserInfo }>('/api/me')
+    api<{ user: UserInfo; security?: Security }>('/api/me')
       .then((r) => {
         storeLogin(getToken()!, r.user);
         setUser(r.user);
+        setMustSetup(!!r.security?.mustSetup);
       })
       .catch(() => {});
     const onUnauth = () => {
       clearLogin();
       setUser(null);
     };
+    const onSetup = () => setMustSetup(true);
     window.addEventListener('pw-unauthorized', onUnauth);
-    return () => window.removeEventListener('pw-unauthorized', onUnauth);
+    window.addEventListener('pw-2fa-setup', onSetup);
+    return () => {
+      window.removeEventListener('pw-unauthorized', onUnauth);
+      window.removeEventListener('pw-2fa-setup', onSetup);
+    };
   }, [user?.id]);
 
   if (!user)
     return (
       <Login
-        onLogin={(u) => {
+        onLogin={(u, sec) => {
           openUserDb(u.id);
+          setMustSetup(!!sec?.mustSetup);
           setUser(u);
         }}
       />
+    );
+
+  if (mustSetup)
+    return (
+      <UserCtx.Provider value={user}>
+        <ForcedSetup
+          onDone={() => {
+            setMustSetup(false);
+            syncNow();
+          }}
+          onLogout={async () => {
+            try {
+              await api('/api/logout', { method: 'POST' });
+            } catch {}
+            clearLogin();
+            setUser(null);
+            setMustSetup(false);
+          }}
+        />
+      </UserCtx.Provider>
     );
 
   return (
@@ -190,9 +219,11 @@ function Notices() {
   );
 }
 
-function Login({ onLogin }: { onLogin: (u: UserInfo) => void }) {
+function Login({ onLogin }: { onLogin: (u: UserInfo, sec?: Security) => void }) {
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
+  const [code, setCode] = useState('');
+  const [need2fa, setNeed2fa] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
@@ -201,34 +232,78 @@ function Login({ onLogin }: { onLogin: (u: UserInfo) => void }) {
     setErr('');
     try {
       const device = /iPad|iPhone/.test(navigator.userAgent) ? 'iPad/iPhone' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Windows/.test(navigator.userAgent) ? 'Windows-PC' : 'Browser';
-      const r = await api<{ token: string; user: UserInfo }>('/api/login', { body: { email, password: pw, device } });
-      storeLogin(r.token, r.user);
-      onLogin(r.user);
+      const r = await api<{ token?: string; user?: UserInfo; need2fa?: boolean; security?: Security }>('/api/login', { body: { email, password: pw, device, code: need2fa ? code : undefined } });
+      if (r.need2fa) {
+        setNeed2fa(true);
+        setCode('');
+        return;
+      }
+      storeLogin(r.token!, r.user!);
+      onLogin(r.user!, r.security);
     } catch (e: any) {
       setErr(e.status ? e.message : 'Server nicht erreichbar – für die erste Anmeldung ist eine Verbindung nötig.');
+      if (need2fa) setCode('');
     } finally {
       setBusy(false);
     }
   };
   return (
     <div className="login-bg">
-    <form className="login" onSubmit={submit}>
-      <img src="/logo.png" alt="Skop Bauconsulting" />
-      <h1>Projektmanagement</h1>
-      <p className="muted small">Protokolle · Pläne · Mängel · Kosten – bitte melden Sie sich an.</p>
-      {err && <div className="notice red">{err}</div>}
-      <label className="f">
-        E-Mail
-        <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
-      </label>
-      <label className="f">
-        Passwort
-        <input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
-      </label>
-      <button className="btn primary" style={{ width: '100%', justifyContent: 'center' }} disabled={busy}>
-        Anmelden
-      </button>
-    </form>
+      <form className="login" onSubmit={submit}>
+        <img src="/logo.png" alt="Skop Bauconsulting" />
+        <h1>Projektmanagement</h1>
+        {err && <div className="notice red">{err}</div>}
+        {!need2fa ? (
+          <>
+            <p className="muted small">Protokolle · Pläne · Mängel · Kosten – bitte melden Sie sich an.</p>
+            <label className="f">
+              E-Mail
+              <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            </label>
+            <label className="f">
+              Passwort
+              <input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required />
+            </label>
+          </>
+        ) : (
+          <>
+            <p className="small">
+              <i className="fa-solid fa-shield-halved" /> Bitte den <b>6-stelligen Code</b> aus Google Authenticator („Skop Projektmanagement“) eingeben.
+            </p>
+            <label className="f">
+              Bestätigungscode
+              <input
+                className="code-in"
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value.trim())}
+                placeholder="123456"
+                required
+              />
+            </label>
+            <p className="small muted">Kein Zugriff auf das Handy? Einen Ihrer Wiederherstellungscodes (z.B. abcd-efgh) eingeben oder den Administrator bitten, die Zwei-Faktor-Anmeldung zurückzusetzen.</p>
+          </>
+        )}
+        <button className="btn primary" style={{ width: '100%', justifyContent: 'center' }} disabled={busy}>
+          {need2fa ? 'Bestätigen' : 'Anmelden'}
+        </button>
+        {need2fa && (
+          <button
+            type="button"
+            className="btn"
+            style={{ width: '100%', justifyContent: 'center', marginTop: 8 }}
+            onClick={() => {
+              setNeed2fa(false);
+              setPw('');
+              setErr('');
+            }}
+          >
+            Zurück
+          </button>
+        )}
+      </form>
     </div>
   );
 }

@@ -20,6 +20,7 @@
     "dexie-react-hooks": "^1.1.7",
     "pdfjs-dist": "^4.10.38",
     "pdfmake": "0.2.23",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-router-dom": "^7.6.0",

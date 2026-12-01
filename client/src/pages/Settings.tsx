@@ -4,6 +4,7 @@ import { save, ldb } from '../db';
 import { useSettings, addFile, useFileUrl } from '../data';
 import { LazyInput, LazyTextarea, StringListEditor, Modal } from '../components/ui';
 import { SyncBadge, useUser } from '../App';
+import { MySecurity, SecurityAdminTab } from '../components/Security';
 import type { Settings, PdfLayout, ProtocolTypeDef, UserInfo } from '../../../shared/src/index';
 
 export function SettingsPage({ onLogout }: { onLogout: () => void }) {
@@ -19,6 +20,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
           ['pdf', 'PDF-Layout'],
           ['mail', 'E-Mail-Versand'],
           ['benutzer', 'Benutzer'],
+          ['sicherheit', 'Sicherheit & Geräte'],
           ['sicherung', 'Sicherung'],
         ]
       : []),
@@ -43,6 +45,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
       {tab === 'pdf' && <PdfTab />}
       {tab === 'mail' && <MailTab />}
       {tab === 'benutzer' && <UsersTab />}
+      {tab === 'sicherheit' && <SecurityAdminTab />}
       {tab === 'sicherung' && <BackupTab />}
       {tab === 'konto' && <AccountTab onLogout={onLogout} />}
     </>
@@ -513,7 +516,8 @@ function AccountTab({ onLogout }: { onLogout: () => void }) {
       >
         Ändern
       </button>
-      <h3>Gerät</h3>
+      <MySecurity />
+      <h3>Dieses Gerät</h3>
       <div className="row">
         <button
           className="btn"
