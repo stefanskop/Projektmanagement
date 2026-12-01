@@ -13,6 +13,7 @@ import { ImportPage } from './pages/Import';
 import { PlansPage } from './pages/Plans';
 import { DefectsPage } from './pages/Defects';
 import { KostenPage } from './pages/Kosten';
+import { SchedulePage } from './pages/Schedule';
 import { ProjectContactsPage } from './pages/ProjectContacts';
 import { useProjects } from './data';
 import { Header } from './components/Header';
@@ -95,6 +96,7 @@ export function App() {
               <Route path="/maengel" element={<LastProject to="maengel" />} />
               <Route path="/p/:pid/maengel" element={<DefectsPage />} />
               <Route path="/p/:pid/kosten" element={<KostenPage />} />
+              <Route path="/p/:pid/termine" element={<SchedulePage />} />
               <Route path="/p/:pid/kontakte" element={<ProjectContactsPage />} />
               <Route
                 path="/p/:pid/einstellungen"

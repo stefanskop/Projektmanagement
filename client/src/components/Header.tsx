@@ -24,8 +24,9 @@ export function Header() {
         { key: '', to: `/p/${pid}`, label: '02 Protokolle', icon: 'fa-clipboard-list', color: 'ic-sky', count: d.protocols.length },
         { key: 'plaene', to: `/p/${pid}/plaene`, label: '03 Pläne & Dokumente', icon: 'fa-map', color: 'ic-emerald', count: d.plans.length },
         { key: 'maengel', to: `/p/${pid}/maengel`, label: '04 Mängel', icon: 'fa-triangle-exclamation', color: 'ic-rose', count: openDefects },
-        { key: 'kosten', to: `/p/${pid}/kosten`, label: '05 Kosten', icon: 'fa-coins', color: 'ic-amber2' },
-        { key: 'einstellungen', to: `/p/${pid}/einstellungen`, label: '06 Einstellungen', icon: 'fa-gear', color: 'ic-slate' },
+        { key: 'termine', to: `/p/${pid}/termine`, label: '05 Terminplan', icon: 'fa-chart-gantt', color: 'ic-violet', count: d.schedules.length || undefined },
+        { key: 'kosten', to: `/p/${pid}/kosten`, label: '06 Kosten', icon: 'fa-coins', color: 'ic-amber2' },
+        { key: 'einstellungen', to: `/p/${pid}/einstellungen`, label: '07 Einstellungen', icon: 'fa-gear', color: 'ic-slate' },
       ]
     : [
         { key: '/kontakte', to: '/kontakte', label: 'Firmen & Kontakte', icon: 'fa-address-book', color: 'ic-sky' },

@@ -1,4 +1,5 @@
 // Arbeitsansicht: Projekt → Protokollart → Protokoll → Punkt → Bearbeitung
+import { TaskLinkField } from './Schedule';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { save, remove, getRec } from '../db';
@@ -454,7 +455,10 @@ function ItemsColumn({
                       </span>
                     </div>
                     <div className="ic-title">{it.title || <i className="muted">(ohne Kurztext)</i>}</div>
-                    <div className="ic-company">{it.companyId ? companyMap.get(it.companyId)?.name : 'Projektteam'}</div>
+                    <div className="ic-company">
+                      {it.companyId ? companyMap.get(it.companyId)?.name : 'Projektteam'}
+                      {it.taskId && <i className="fa-solid fa-chart-gantt" style={{ marginLeft: 6, color: '#7c3aed' }} title="Mit Terminplan verknüpft" />}
+                    </div>
                     <div className="ic-meta">
                       <span>⚒ {it.trade || '–'}</span>
                       <span>🏷 {it.category || '–'}</span>
@@ -656,6 +660,7 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
           <DateInput disabled={ro} value={item.dueTo} onChange={(v) => setItem({ dueTo: v })} />
         </label>
       </div>
+      <TaskLinkField d={d} taskId={item.taskId} disabled={ro} onChange={(p) => setItem(p)} />
 
       <div className="defect-box">
         <label className="check" style={{ margin: 0 }}>

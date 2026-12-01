@@ -54,7 +54,18 @@ Die Kostenverfolgung (ÖNORM B 1801-1: Budget, Aufträge, Nachträge, Rechnungen
 - Mängelseite je Projekt mit Filtern, Schnellknöpfen, Planansicht (Marker farbig nach Status)
 - Mängelliste als PDF; Aufforderung zur Mängelbehebung (ÖNORM B 2110) je Firma per E-Mail
 
-### Kostenverfolgung (Reiter „04 Kosten“)
+### Terminplan (Reiter „05 Terminplan“)
+- mehrere Terminpläne je Projekt (z.B. Rahmen- und Detailterminplan, Indexstände per „Kopieren“)
+- Vorgangstabelle + Balkendiagramm (Tage/Wochen/Monate/Quartale), Sammelvorgänge (Ein-/Ausrücken, auf-/zuklappbar), Meilensteine
+- Verknüpfungen EA/AA/EE/AE mit Abstand in Arbeitstagen (T) oder fortlaufenden Tagen (fT), z.B. `5EA+2T`; Verknüpfen auch durch Ziehen im Diagramm
+- Terminberechnung mit Arbeitskalender: österr. Feiertage, Weihnachtspause (Vorgabe 24.12.–06.01.), Betriebsurlaub, Zusatz-Arbeitstage; Einschränkungen (wie MS Project), Stichtage, Gesamtpuffer, kritischer Weg
+- Basisplan (Soll/Ist mit Abweichung in Arbeitstagen)
+- Import aus MS Project (XML-Format: Vorgänge, Gliederung, Dauer, Verknüpfungen, Einschränkungen, Stichtage, %, Notizen, Basisplan, Kalender, Ressourcen, Zusatzfelder) und Export als MS-Project-XML
+- PDF A3/A4 quer, wird unter „03 Pläne & Dokumente → Terminpläne“ abgelegt und kann dort versendet werden
+- Protokollpunkte können auf einen Vorgang verweisen und dessen Termin als Frist übernehmen
+- Berechnung: `shared/src/schedule.ts`, Oberfläche: `client/src/pages/Schedule.tsx`, PDF: `client/src/schedulepdf.ts`
+
+### Kostenverfolgung (Reiter „06 Kosten“)
 - eigenständige Web-App `kosten/Kostenverfolgung.html`, im Projekt eingebettet (`/p/<Projekt>/kosten`)
 - Update der Kostenverfolgung: nur `kosten/Kostenverfolgung.html` ersetzen – die Anbindung (Server-Abgleich, Einbettung, gemeinsame Firmen) liegt getrennt in `kosten/kosten-sync.js`
 

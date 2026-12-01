@@ -208,6 +208,7 @@ export const LIST_FIELDS: Record<string, string> = {
   planFolders: '',
   sentFileIds: '',
   planMarkers: '',
+  preds: 'taskId',
 };
 
 const listKey = (x: any, key: string) => (key ? String(x?.[key]) : typeof x === 'string' ? x : JSON.stringify(x));

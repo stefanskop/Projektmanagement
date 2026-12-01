@@ -1,3 +1,4 @@
+import { normalizeCalendar } from './schedule';
 import type { AnyRecord, PdfLayout, Settings, Project, Protocol, Item, Entry, Contact, Company, FileMeta, Plan } from './model';
 
 export const DEFAULT_PDF: PdfLayout = {
@@ -115,6 +116,13 @@ export function normalize<T extends AnyRecord>(r: T): T {
       return fill(r, { folder: '', name: '', index: '', scale: '', keywords: '', location: '', active: true, mime: 'application/pdf', versions: [] }) as T;
     case 'file':
       return fill(r, { name: '', mime: '', size: 0 }) as T;
+    case 'schedule': {
+      const s = fill(r, { name: 'Terminplan', start: '' }) as any;
+      s.calendar = normalizeCalendar(s.calendar);
+      return s as T;
+    }
+    case 'task':
+      return fill(r, { sort: 0, level: 1, name: '', duration: 1, durationUnit: 'd', milestone: false, mode: 'auto', preds: [], percent: 0 }) as T;
   }
   return r;
 }

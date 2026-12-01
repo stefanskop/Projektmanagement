@@ -5,7 +5,7 @@ import { authenticate, type AuthUser } from './auth';
 import { DEFAULT_SETTINGS, applyListOps, type Mutation, type PushResult, type PullResult } from '../../shared/src/index';
 
 const GLOBAL_TYPES = new Set(['settings', 'company', 'contact']);
-const PROJECT_TYPES = new Set(['project', 'protocol', 'item', 'entry', 'file', 'plan']);
+const PROJECT_TYPES = new Set(['project', 'protocol', 'item', 'entry', 'file', 'plan', 'schedule', 'task']);
 
 interface Row {
   id: string;

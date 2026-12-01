@@ -15,6 +15,8 @@ import {
   type Entry,
   type FileMeta,
   type Plan,
+  type Schedule,
+  type Task,
   type AnyRecord,
   uuid,
 } from '../../shared/src/index';
@@ -54,7 +56,11 @@ export function useProjectData(projectId: string | undefined) {
   const entries = all.filter((r) => r.type === 'entry') as Entry[];
   const files = all.filter((r) => r.type === 'file') as FileMeta[];
   const plans = all.filter((r) => r.type === 'plan') as Plan[];
+  const schedules = (all.filter((r) => r.type === 'schedule') as Schedule[]).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  const tasks = all.filter((r) => r.type === 'task') as Task[];
   return {
+    schedules,
+    tasks,
     plans: plans.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true })),
     planMap: new Map(plans.map((p) => [p.id, p])),
     loaded: !!recs,

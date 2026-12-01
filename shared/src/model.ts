@@ -15,7 +15,9 @@ export type RecordType =
   | 'item'
   | 'entry'
   | 'file'
-  | 'plan';
+  | 'plan'
+  | 'schedule'
+  | 'task';
 
 export interface BaseRecord {
   id: string;
@@ -215,6 +217,8 @@ export interface Item extends BaseRecord {
   cost?: number | null; // Abzug / Kosten (€)
   fixedReportedAt?: string | null; // vom AN als behoben gemeldet
   acceptedAt?: string | null; // von der ÖBA abgenommen
+  /** Verweis auf einen Vorgang im Terminplan */
+  taskId?: string | null;
 }
 
 export interface PlanMarker {
@@ -271,7 +275,84 @@ export interface FileMeta extends BaseRecord {
   uploaded?: boolean;
 }
 
-export type AnyRecord = Settings | Company | Contact | Project | Protocol | Item | Entry | FileMeta | Plan;
+// ---- Terminplan ----
+/** Arbeitskalender eines Terminplans */
+export interface ScheduleCalendar {
+  /** Arbeitstage 1 = Mo … 7 = So */
+  workdays: number[];
+  /** gesetzliche Feiertage Österreich */
+  holidaysAT: boolean;
+  /** jährliche Weihnachtspause */
+  xmas: boolean;
+  xmasFrom: string; // 'TT.MM'
+  xmasTo: string; // 'TT.MM'
+  /** weitere arbeitsfreie Zeiträume (Betriebsurlaub, aus MS Project übernommene Ausnahmen …) */
+  free: { from: string; to: string; label: string }[];
+  /** zusätzliche Arbeitstage (z.B. Samstag) */
+  extraWork: string[];
+}
+
+export interface Schedule extends BaseRecord {
+  type: 'schedule';
+  projectId: string;
+  name: string;
+  /** Projektanfang (ISO) */
+  start: string;
+  statusDate?: string | null;
+  calendar: ScheduleCalendar;
+  baselineAt?: string | null;
+  /** Herkunft beim Import aus MS Project */
+  source?: { fileId?: string | null; name: string; importedAt: string } | null;
+  note?: string;
+}
+
+/** FS = Ende-Anfang (EA), SS = Anfang-Anfang (AA), FF = Ende-Ende (EE), SF = Anfang-Ende (AE) */
+export type LinkType = 'FS' | 'SS' | 'FF' | 'SF';
+
+export interface TaskLink {
+  taskId: string;
+  type: LinkType;
+  /** Abstand (negativ = Überlappung) */
+  lag: number;
+  /** d = Arbeitstage, ed = fortlaufende Tage */
+  lagUnit: 'd' | 'ed';
+}
+
+export interface TaskConstraint {
+  type: 'ASAP' | 'ALAP' | 'SNET' | 'SNLT' | 'FNET' | 'FNLT' | 'MSO' | 'MFO';
+  date?: string;
+}
+
+export interface Task extends BaseRecord {
+  type: 'task';
+  projectId: string;
+  scheduleId: string;
+  /** Reihenfolge */
+  sort: number;
+  /** Gliederungsebene (1 = oberste) */
+  level: number;
+  name: string;
+  duration: number;
+  durationUnit: 'd' | 'ed';
+  milestone: boolean;
+  /** auto = berechnet, manual = Anfang fest vorgegeben */
+  mode: 'auto' | 'manual';
+  manualStart?: string | null;
+  constraint?: TaskConstraint | null;
+  deadline?: string | null;
+  preds: TaskLink[];
+  percent: number;
+  companyId?: string | null;
+  notes?: string;
+  inactive?: boolean;
+  wbs?: string;
+  baseline?: { start: string; finish: string; duration: number } | null;
+  /** weitere Felder aus MS Project (Text1 …, Ressourcen) */
+  fields?: Record<string, string>;
+  msUid?: string;
+}
+
+export type AnyRecord = Settings | Company | Contact | Project | Protocol | Item | Entry | FileMeta | Plan | Schedule | Task;
 
 export interface UserInfo {
   id: string;
