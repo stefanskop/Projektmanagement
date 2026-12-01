@@ -1,6 +1,6 @@
 # Baut bei jeder Änderung auf "main" das Installationspaket (Docker-Image) für die NAS
 # und legt es unter ghcr.io/stefanskop/protokollwesen ab.
-name: NAS-Image bauen
+name: NAS-Image bauen (Projektmanagement)
 
 on:
   push:
@@ -31,7 +31,10 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: APP_VERSION=${{ steps.v.outputs.tag }}
+          # neuer Name „projektmanagement“; der alte Name bleibt für bestehende Installationen erhalten
           tags: |
+            ghcr.io/stefanskop/projektmanagement:latest
+            ghcr.io/stefanskop/projektmanagement:${{ steps.v.outputs.tag }}
             ghcr.io/stefanskop/protokollwesen:latest
             ghcr.io/stefanskop/protokollwesen:${{ steps.v.outputs.tag }}
           cache-from: type=gha
