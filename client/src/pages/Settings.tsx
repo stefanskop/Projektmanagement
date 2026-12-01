@@ -19,6 +19,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
           ['pdf', 'PDF-Layout'],
           ['mail', 'E-Mail-Versand'],
           ['benutzer', 'Benutzer'],
+          ['sicherung', 'Sicherung'],
         ]
       : []),
     ['konto', 'Mein Konto'],
@@ -42,6 +43,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
       {tab === 'pdf' && <PdfTab />}
       {tab === 'mail' && <MailTab />}
       {tab === 'benutzer' && <UsersTab />}
+      {tab === 'sicherung' && <BackupTab />}
       {tab === 'konto' && <AccountTab onLogout={onLogout} />}
     </>
   );
@@ -556,5 +558,112 @@ function VersionInfo() {
         <i className="fa-solid fa-rotate" /> Neu laden
       </button>
     </p>
+  );
+}
+
+function BackupTab() {
+  const [info, setInfo] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () => api('/api/admin/backups').then(setInfo).catch((e) => setErr(e.message || 'Nur online verfügbar'));
+  useEffect(() => {
+    load();
+  }, []);
+  const mb = (n: number) => (n / 1048576).toLocaleString('de-AT', { maximumFractionDigits: 1 }) + ' MB';
+  const dl = async (kind: string, name: string) => {
+    const blob = await api<Blob>(`/api/admin/backups/${kind}/${name}`);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+  };
+  if (!info) return <div className="card">{err || 'Lade…'}</div>;
+  const list = (kind: string, title: string) => (
+    <div className="card">
+      <h3>
+        {title} <span className="badge">{info.backups[kind]?.length || 0} / {info.keep[kind]}</span>
+      </h3>
+      {!info.backups[kind]?.length && <div className="muted small">noch keine</div>}
+      <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+        <table className="list">
+          <tbody>
+            {(info.backups[kind] || []).slice(0, 100).map((b: any) => (
+              <tr key={b.name}>
+                <td className="small">{new Date(b.time).toLocaleString('de-AT')}</td>
+                <td className="small muted">{b.name}</td>
+                <td className="small">{mb(b.size)}</td>
+                <td>
+                  <button className="btn small" onClick={() => dl(kind, b.name)}>
+                    <i className="fa-solid fa-download" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+  return (
+    <>
+      <div className="card">
+        <h3>
+          <i className="fa-solid fa-shield-halved" /> Wo liegen die Daten?
+        </h3>
+        <p className="small" style={{ marginTop: 0 }}>
+          Alle Daten liegen ausschließlich auf Ihrer NAS im Ordner <b>/docker/Protokollwesen/Data/data</b> (im Programm: <code>{info.dataDir}</code>):
+        </p>
+        <ul className="small">
+          <li>
+            <b>protokollwesen.db</b> ({mb(info.dbSize)}) – eine Datenbank für <b>alles</b>: Projekte, Kontakte, Protokolle, Punkte, Pläne, Mängel, gesendete E-Mails
+            und die <b>Kostenverfolgung</b> ({info.kostenProjekte} Kostenprojekte). Jede Änderung wird sofort und transaktionssicher gespeichert, mit vollständigem Änderungsverlauf.
+          </li>
+          <li>
+            <b>files/</b> ({info.files.count} Dateien, {mb(info.files.bytes)}) – Fotos, Pläne, Protokoll-PDFs, Anhänge, Originalrechnungen. Dateien werden nie überschrieben oder gelöscht.
+          </li>
+          <li>
+            <b>backups/</b> – automatische Sicherungen der Datenbank: <b>stündlich</b> (letzte {info.keep.stuendlich} Stunden) und <b>täglich</b> (letzte {info.keep.taeglich} Tage).
+          </li>
+        </ul>
+        <p className="small">
+          Die Geräte (PC, iPad) halten zusätzlich eine Arbeitskopie für den Offline-Betrieb; maßgeblich ist immer die NAS.
+        </p>
+        <div className="notice blue small">
+          <b>Empfohlen – Schutz bei Ausfall der NAS:</b> In DSM <b>Hyper Backup</b> eine Sicherungsaufgabe für den Ordner <b>docker/Protokollwesen/Data</b> anlegen (z. B. täglich auf USB-Festplatte
+          oder Synology C2), mit Versionierung. Damit sind Datenbank, Sicherungen und alle Dateien zusätzlich außerhalb der NAS gesichert.
+        </div>
+        <button
+          className="btn primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await api('/api/admin/backups', { method: 'POST', body: {} });
+              await load();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <i className="fa-solid fa-floppy-disk" /> Jetzt sichern
+        </button>
+      </div>
+      <div className="grid3">
+        {list('stuendlich', 'Stündlich')}
+        {list('taeglich', 'Täglich')}
+        {list('manuell', 'Manuell')}
+      </div>
+      <div className="card small">
+        <h3>Wiederherstellen</h3>
+        <ol>
+          <li>Container Manager → Projekt protokollwesen → Aktion → Stopp (bzw. Bereinigen).</li>
+          <li>
+            In File Station unter <b>docker/Protokollwesen/Data/data</b> die Datei <b>protokollwesen.db</b> umbenennen (z. B. in protokollwesen-alt.db) und die gewünschte Sicherung aus{' '}
+            <b>backups/…</b> als <b>protokollwesen.db</b> dorthin kopieren.
+          </li>
+          <li>Aufgabenplaner → „Protokollwesen aktualisieren“ → Ausführen (startet das Programm wieder).</li>
+        </ol>
+      </div>
+    </>
   );
 }

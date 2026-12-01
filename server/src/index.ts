@@ -10,6 +10,7 @@ import { fileRoutes } from './files';
 import { mailRoutes } from './mail';
 import { kostenRoutes } from './kosten';
 import { companyRoutes } from './companies';
+import { backupRoutes } from './backup';
 
 
 ensureAdmin();
@@ -25,6 +26,7 @@ fileRoutes(app);
 mailRoutes(app);
 kostenRoutes(app);
 companyRoutes(app);
+backupRoutes(app);
 
 // Web-App ausliefern
 const here = path.dirname(fileURLToPath(import.meta.url));

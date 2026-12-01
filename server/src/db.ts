@@ -142,24 +142,65 @@ export function setServerSetting(key: string, value: unknown) {
   db.prepare(`INSERT INTO server_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, JSON.stringify(value));
 }
 
-/** Tägliche Sicherung der Datenbank (zusätzlich zu Hyper Backup der NAS), 14 Stände */
+/**
+ * Automatische Sicherung der Datenbank (Protokolle, Kontakte, Pläne, Mängel UND Kostenverfolgung):
+ *  - stündlich: die letzten 48 Stände (backups/stuendlich)
+ *  - täglich:   die letzten 90 Tage   (backups/taeglich)
+ * Dateien (Fotos, Pläne, PDFs, Rechnungen) liegen unter files/ und werden nie überschrieben oder gelöscht.
+ * Zusätzlich empfohlen: Hyper Backup des gesamten Datenordners auf ein zweites Medium.
+ */
+export const BACKUP_KINDS = { stuendlich: 48, taeglich: 90, manuell: 20 } as const;
+export type BackupKind = keyof typeof BACKUP_KINDS;
+
+export function backupNow(kind: BackupKind, stamp?: string) {
+  const dir = path.join(BACKUP_DIR, kind);
+  fs.mkdirSync(dir, { recursive: true });
+  const st = stamp || new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const target = path.join(dir, `projektmanagement-${st}.db`);
+  if (fs.existsSync(target)) return null;
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.db')).sort();
+  for (const f of files.slice(0, Math.max(0, files.length - BACKUP_KINDS[kind]))) fs.unlinkSync(path.join(dir, f));
+  return target;
+}
+
+export function listBackups() {
+  const out: Record<string, { name: string; size: number; time: string }[]> = {};
+  for (const kind of Object.keys(BACKUP_KINDS)) {
+    const dir = path.join(BACKUP_DIR, kind);
+    out[kind] = fs.existsSync(dir)
+      ? fs
+          .readdirSync(dir)
+          .filter((f) => f.endsWith('.db'))
+          .sort()
+          .reverse()
+          .map((f) => {
+            const st = fs.statSync(path.join(dir, f));
+            return { name: f, size: st.size, time: st.mtime.toISOString() };
+          })
+      : [];
+  }
+  return out;
+}
+
 export function scheduleBackups() {
   const run = () => {
     try {
-      const stamp = new Date().toISOString().slice(0, 10);
-      const target = path.join(BACKUP_DIR, `protokollwesen-${stamp}.db`);
-      if (!fs.existsSync(target)) {
-        db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
-        console.log(`[backup] ${target}`);
+      const now = new Date();
+      const hour = now.toISOString().slice(0, 13).replace('T', '-');
+      if (backupNow('stuendlich', hour)) console.log(`[backup] stündlich ${hour}`);
+      if (backupNow('taeglich', now.toISOString().slice(0, 10))) console.log(`[backup] täglich ${now.toISOString().slice(0, 10)}`);
+      // alte Sicherungen aus früheren Versionen (Hauptordner) nach 30 Tagen entfernen
+      for (const f of fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.db'))) {
+        const p = path.join(BACKUP_DIR, f);
+        if (Date.now() - fs.statSync(p).mtimeMs > 30 * 86400_000) fs.unlinkSync(p);
       }
-      const files = fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.db')).sort();
-      for (const f of files.slice(0, Math.max(0, files.length - 14))) fs.unlinkSync(path.join(BACKUP_DIR, f));
     } catch (e) {
       console.error('[backup] fehlgeschlagen', e);
     }
   };
-  setTimeout(run, 60_000);
-  setInterval(run, 6 * 3600_000);
+  setTimeout(run, 30_000);
+  setInterval(run, 10 * 60_000); // alle 10 Minuten prüfen, je Stunde/Tag höchstens eine Sicherung
 }
 
 // Umstellungen sofort beim Laden ausführen (vor allen vorbereiteten Abfragen)
