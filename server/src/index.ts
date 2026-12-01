@@ -12,6 +12,7 @@ import { kostenRoutes } from './kosten';
 import { companyRoutes } from './companies';
 import { backupRoutes } from './backup';
 import { lookupRoutes } from './lookup';
+import { projectBackupRoutes } from './projectbackup';
 
 
 ensureAdmin();
@@ -29,6 +30,7 @@ kostenRoutes(app);
 companyRoutes(app);
 backupRoutes(app);
 lookupRoutes(app);
+projectBackupRoutes(app);
 
 // Web-App ausliefern
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -8,6 +8,7 @@ import { CompanyForm, ContactForm } from './Contacts';
 import { LazyInput } from '../components/ui';
 import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
 import { ContactImportDialog } from '../components/ContactImport';
+import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
 import { contactName, fmtDate, todayIso, type Company, type Contact, type Project } from '../../../shared/src/index';
 
@@ -36,6 +37,7 @@ export function ProjectContactsPage() {
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [busy, setBusy] = useState('');
   const [imp, setImp] = useState(false);
+  const [quick, setQuick] = useState(false);
   const [tradeList, setTradeList] = useState(false);
   useEffect(() => {
     if (pid) rememberProject(pid);
@@ -263,6 +265,9 @@ export function ProjectContactsPage() {
             <button className="btn green" onClick={exportXlsx} disabled={!!busy || !project.participants.length}>
               <i className="fa-solid fa-file-excel" /> XLSX
             </button>
+            <button className="btn primary" onClick={() => setQuick(true)} title="E-Mail-Signatur oder Visitenkarten-Text einfügen – Firma und Ansprechperson werden erkannt">
+              <i className="fa-solid fa-wand-magic-sparkles" /> Schnell anlegen
+            </button>
             <button className="btn" onClick={() => setImp(true)} title="Kontaktliste (PDF, z.B. aus Baumaster), Outlook-Visitenkarten (.vcf) oder Outlook-CSV einlesen">
               <i className="fa-solid fa-file-import" /> Import
             </button>
@@ -356,6 +361,7 @@ export function ProjectContactsPage() {
         />
       )}
       {imp && <ContactImportDialog project={project} onClose={() => setImp(false)} />}
+      {quick && <QuickAddDialog project={project} onClose={() => setQuick(false)} />}
       {tradeList && <TradeListDialog project={project} onClose={() => setTradeList(false)} />}
     </>
   );

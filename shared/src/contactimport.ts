@@ -324,3 +324,77 @@ export function parsePastedCompany(text: string) {
   }
   return { email, web, uid, fn, phone, address: address.replace(/^Adresse:?\s*/i, '') };
 }
+
+// ---------------------------------------------------------------- E-Mail-Signatur
+const LEGAL = /(\bGmbH\b|\bm\.\s?b\.\s?H\.?|\bmbH\b|Ges\.?\s?m\.?\s?b\.?\s?H|\bGesmbH\b|\bKG\b|\bOG\b|\be\.\s?U\.?|\bAG\b|\bSE\b|\bZT\b|gesellschaft|Ziviltechnik|Genossenschaft|\beGen\b|\bVerein\b|Ingenieurb(ü|ue)ro|\bArchitekt(en|ur)?\b|\bBaumeister\b|\bBau(unternehmung|unternehmen)?\b|Tischlerei|Malerei|Spenglerei|Dachdeckerei|\bElektro|Installation|Metallbau|Schlosserei|Fliesen|Holzbau|Zimmerei|\bGemeinde\b|Stadtamt|Magistrat|Amt der|\bLand\s+O)/i;
+const GREET = /^(mit\s+)?(freundlich\w*|besten?|herzlich\w*|liebe|viele|sch(ö|oe)ne)\s+gr(ü|ue)(ß|ss)\w*|^mfg\b|^lg\b|^vg\b|^best regards|^kind regards|^regards|^gr(ü|ue)(ß|ss)e|^danke|^vielen dank|^hochachtungsvoll/i;
+const NOISE = /^(diese e-?mail|this e-?mail|disclaimer|vertraulich|confidential|bitte denken sie|please consider|sent from|von meinem|gesendet von|-{2,}|_{2,}|\*{2,})/i;
+const isMobile = (p: string) => /^(\+43|0043|0)\s?\(?0?\)?\s?6[5-9]\d/.test(p.replace(/[^\d+]/g, '').replace(/^0043/, '+43').replace(/^\+430/, '+43')) || /^(\+43|0043)\s?6[5-9]/.test(p) || /^06[5-9]/.test(p.trim());
+
+export interface SignatureResult {
+  company: { name: string; address: string; phone: string; email: string; web: string; uid: string; fn: string };
+  person: ImpPerson | null;
+}
+
+/** E-Mail-Signatur (oder Visitenkarten-Text) → Firma + Ansprechperson */
+export function parseSignature(text: string): SignatureResult {
+  // Trennzeichen in einzeiligen Signaturen ("Tel 0732 … | office@…") in Zeilen auflösen
+  let lines = text
+    .replace(/\r/g, '')
+    .split('\n')
+    .flatMap((l) => l.split(/\s+[|·•]\s+|\s{3,}/))
+    .map(clean)
+    .filter(Boolean);
+  const gi = lines.findIndex((l) => GREET.test(l));
+  if (gi >= 0 && gi < lines.length - 1) lines = lines.slice(gi + 1);
+  const ni = lines.findIndex((l) => NOISE.test(l));
+  if (ni > 1) lines = lines.slice(0, ni);
+
+  const emails = [...text.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0]);
+  const general = emails.find((e) => /^(office|info|buero|büro|kontakt|contact|mail|post|zentrale|verwaltung|service)@/i.test(e));
+  const personal = emails.find((e) => e !== general);
+  // Telefonnummern mit Bezeichnung
+  let phone = '',
+    mobile = '';
+  const phoneRe = /((?:\+|00)\s?\d{2}[\d\s/()\-.]{6,}\d|0\d[\d\s/()\-.]{5,}\d)/;
+  for (const l of lines) {
+    if (/@|www\.|https?:/i.test(l) && !/tel|mobil|handy|fon/i.test(l)) continue;
+    const m = phoneRe.exec(l);
+    if (!m) continue;
+    const nr = clean(m[1]);
+    if (/fax|^f[.:]/i.test(l)) continue;
+    if (/mobil|handy|mob\.|^m[.:]|cell/i.test(l)) mobile ||= nr;
+    else if (/tel|fon|phone|^t[.:]/i.test(l)) phone ||= nr;
+    else if (isMobile(nr)) mobile ||= nr;
+    else phone ||= nr;
+  }
+  const base = parsePastedCompany(lines.join('\n'));
+  // Firma: Zeile mit Rechtsform/Branchenbegriff, ohne Kontaktangaben
+  const contactLike = (l: string) => /@|www\.|https?:|\d{4}\s+[A-ZÄÖÜ]|tel|fax|mobil|uid|atu\d|fn\s?\d/i.test(l);
+  let companyLine = lines.find((l) => LEGAL.test(l) && !contactLike(l) && l.length < 90) || '';
+  companyLine = companyLine.replace(/\s*[,–-]\s*(?:[A-ZÄÖÜ][\wäöüß.-]+\s?)*\d.*$/, '').trim();
+  // Person: erste Zeile, die wie ein Name aussieht (2–5 Wörter, keine Ziffern, nicht die Firma)
+  const nameLike = (l: string) =>
+    !contactLike(l) && !/\d/.test(l) && l !== companyLine && !LEGAL.test(l) && /^([A-ZÄÖÜ][\wäöüßéèáàç.'-]*\.?\s+){1,4}[A-ZÄÖÜ][\wäöüßéèáàç'-]+(,?\s*(MSc|BSc|MBA|MA|BA|MEng|BEng))?$/.test(l);
+  const pi = lines.findIndex((l) => nameLike(l) && !/^(leit|gesch|projekt|bau|team)/i.test(l));
+  let person: ImpPerson | null = null;
+  if (pi >= 0) {
+    const n = splitName(lines[pi].replace(/,?\s*(MSc|BSc|MBA|MA|BA|MEng|BEng)$/, ''));
+    const next = lines[pi + 1];
+    const FUNC = /leit|führ|fuehr|techni|plan|polier|projekt|assist|sekret|meister|inhaber|vertrieb|verkauf|büro|buero|architekt|ingenieur|kalkul|einkauf|disponent|monteur|kaufm|manag|direkt|prokur|bauherr|sachbearb|referent|koordin|obmann|bürgermeister|ziviltechn|statik|gf\b|ceo|cto|head|lead|engineer/i;
+    const fn = next && !contactLike(next) && next !== companyLine && next.length < 60 && (!nameLike(next) || FUNC.test(next)) ? next : '';
+    person = { ...n, function: fn, email: personal || (general && !personal ? '' : ''), phone: phone && !mobile ? '' : '', mobile };
+    // Durchwahl/Mobil gehört eher zur Person, Zentrale zur Firma
+    if (mobile) person.mobile = mobile;
+    if (personal) person.email = personal;
+  }
+  // Firmenname aus der Mail-Domain ableiten, falls keine Zeile passt
+  if (!companyLine && (general || personal)) {
+    const d = (general || personal)!.split('@')[1].split('.')[0];
+    if (!/^(gmail|gmx|aon|hotmail|outlook|yahoo|icloud|a1|chello|live|web)$/i.test(d)) companyLine = d.charAt(0).toUpperCase() + d.slice(1);
+  }
+  return {
+    company: { name: companyLine, address: base.address, phone, email: general || (person ? '' : personal || ''), web: base.web, uid: base.uid, fn: base.fn },
+    person,
+  };
+}

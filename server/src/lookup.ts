@@ -129,7 +129,18 @@ export async function lookupWebsite(input: { url?: string; email?: string }) {
       lastErr = e;
     }
   }
-  if (!home) throw new Error(`Webseite ${host} nicht erreichbar${lastErr?.message ? ' (' + lastErr.message + ')' : ''}`);
+  if (!home) {
+    const code = lastErr?.cause?.code || lastErr?.code || '';
+    const why =
+      code === 'ENOTFOUND' || code === 'EAI_AGAIN'
+        ? 'Adresse nicht gefunden – Webseite prüfen bzw. hat die NAS Internetzugang?'
+        : code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'UND_ERR_CONNECT_TIMEOUT' || lastErr?.name === 'AbortError'
+          ? 'keine Antwort (Zeitüberschreitung oder Verbindung abgelehnt)'
+          : /certificate|CERT/i.test(String(lastErr?.cause?.message || code))
+            ? 'Zertifikatsfehler der Webseite'
+            : lastErr?.message || 'unbekannter Fehler';
+    throw new Error(`Webseite ${host} nicht erreichbar: ${why}`);
+  }
   const origin = new URL(home.url).origin;
   const ls = links(home.html, home.url).filter((l) => new URL(l.href).hostname.replace(/^www\./, '') === new URL(origin).hostname.replace(/^www\./, ''));
   const imp = ls.find((l) => /impressum|imprint/.test(l.href.toLowerCase() + ' ' + l.text)) || ls.find((l) => /kontakt|contact/.test(l.href.toLowerCase() + ' ' + l.text));
@@ -157,6 +168,8 @@ export async function lookupWebsite(input: { url?: string; email?: string }) {
     res.uid ||= r.uid;
     res.fn ||= r.fn;
   }
+  if (!res.address && !res.phone && !res.uid && !res.email)
+    throw new Error(`Auf ${host} wurden keine Kontaktangaben gefunden – vermutlich wird die Seite erst im Browser aufgebaut. Bitte das Impressum öffnen, Text kopieren und „Schnell anlegen“ bzw. „Text übernehmen“ verwenden.`);
   return res;
 }
 

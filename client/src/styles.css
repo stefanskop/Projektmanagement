@@ -677,3 +677,8 @@ table.list.compact select, table.list.compact input { min-height: 32px; padding:
 .srch-st { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 1.6rem; }
 .st-info { color: #60a5fa; } .st-offen { color: #b00045; } .st-behoben { color: #f59e0b; } .st-erledigt { color: #16a34a; }
 @media (max-width: 900px) { .srch-f { position: absolute; z-index: 30; height: calc(100% - 120px); box-shadow: 4px 0 16px rgba(0,0,0,.15); } }
+.qa-paste textarea { font-size: 0.88rem; margin-top: 6px; }
+.qa-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; margin-top: 10px; }
+.qa-h { font-weight: 700; color: var(--brand); margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.qa-target { margin-bottom: 6px; font-weight: 600; }
+@media (max-width: 800px) { .qa-grid { grid-template-columns: 1fr; } }

@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { useProjects } from '../data';
 import { save } from '../db';
 import { Modal } from '../components/ui';
+import { RestoreDialog } from '../components/ProjectBackup';
 import { useUser, SyncBadge } from '../App';
 import type { Project, UserInfo } from '../../../shared/src/index';
 
@@ -13,6 +14,7 @@ export function ProjectsPage() {
   const { projects, loaded } = useProjects();
   const [showArchived, setShowArchived] = useState(false);
   const [q, setQ] = useState('');
+  const [restoring, setRestoring] = useState(false);
   const [creating, setCreating] = useState(() => {
     const neu = new URLSearchParams(window.location.search).has('neu');
     if (neu) window.history.replaceState(null, '', '/');
@@ -126,8 +128,8 @@ export function ProjectsPage() {
               </div>
             )}
             <div className="row" style={{ marginTop: 12 }}>
-              <button className="btn amber" style={{ flex: '0 0 auto' }} onClick={() => nav('/import')}>
-                <i className="fa-solid fa-file-import" /> Projektimport
+              <button className="btn amber" style={{ flex: '0 0 auto' }} onClick={() => setRestoring(true)}>
+                <i className="fa-solid fa-file-import" /> Projektsicherung einlesen
               </button>
               <button className="btn primary" style={{ flex: '0 0 auto' }} onClick={() => setCreating(true)}>
                 <i className="fa-solid fa-folder-plus" /> Neues Projekt
@@ -143,6 +145,7 @@ export function ProjectsPage() {
           <SyncBadge /> Angemeldet als <b>{user.name}</b> · Projekte werden automatisch auf dem Server (NAS) gespeichert und auf allen Geräten abgeglichen – auch offline nutzbar.
         </div>
       </div>
+      {restoring && <RestoreDialog onClose={() => setRestoring(false)} />}
       {creating && <NewProject onClose={() => setCreating(false)} onCreated={(id) => nav(`/p/${id}/projekt`)} />}
     </div>
   );

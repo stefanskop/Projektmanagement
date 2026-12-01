@@ -6,6 +6,7 @@ import { Modal } from '../components/ui';
 import { SyncBadge } from '../App';
 import { contactName, parsePastedCompany, type Company, type Contact } from '../../../shared/src/index';
 import { ContactImportDialog } from '../components/ContactImport';
+import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
 
 export function ContactsPage() {
@@ -14,6 +15,7 @@ export function ContactsPage() {
   const [editCompany, setEditCompany] = useState<Partial<Company> | null>(null);
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [imp, setImp] = useState(false);
+  const [quick, setQuick] = useState(false);
   const [trades, setTrades] = useState(false);
   const ql = q.toLowerCase();
   const byCompany = (cid: string | null) => contacts.filter((c) => (c.companyId || null) === cid);
@@ -26,6 +28,9 @@ export function ContactsPage() {
       <div className="topbar">
         <h1>Firmen & Kontakte</h1>
         <div className="grow" />
+        <button className="btn primary" onClick={() => setQuick(true)} title="E-Mail-Signatur oder Visitenkarten-Text einfügen">
+          <i className="fa-solid fa-wand-magic-sparkles" /> Schnell anlegen
+        </button>
         <button className="btn" onClick={() => setImp(true)}>
           <i className="fa-solid fa-file-import" /> Import (PDF / Outlook)
         </button>
@@ -82,6 +87,7 @@ export function ContactsPage() {
       {editCompany && <CompanyForm value={editCompany} onClose={() => setEditCompany(null)} />}
       {editContact && <ContactForm value={editContact} onClose={() => setEditContact(null)} />}
       {imp && <ContactImportDialog onClose={() => setImp(false)} />}
+      {quick && <QuickAddDialog onClose={() => setQuick(false)} />}
       {trades && <TradeListDialog onClose={() => setTrades(false)} />}
     </>
   );

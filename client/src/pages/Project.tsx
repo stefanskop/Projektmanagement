@@ -1,3 +1,4 @@
+import { BackupButton } from '../components/ProjectBackup';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { api } from '../api';
@@ -490,14 +491,16 @@ function ProjectData({ project }: { project: Project }) {
       </div>
       <div className="card">
         <h3>
-          <i className="fa-solid fa-box-archive" /> 4. Projekt archivieren oder löschen
+          <i className="fa-solid fa-box-archive" /> 4. Projekt sichern, archivieren oder löschen
         </h3>
         <div className="row" style={{ alignItems: 'center' }}>
           <div className="muted small">
             Archivierte Projekte bleiben vollständig erhalten und erscheinen auf der Startseite unter „Archivierte“. Beim Löschen werden alle Protokolle, Punkte, Pläne, Mängel und Fotos des Projekts entfernt – Firmen
-            und Kontakte bleiben erhalten. Die Kostenverfolgung des Projekts wird nicht gelöscht.
+            und Kontakte bleiben erhalten. Die Kostenverfolgung des Projekts wird nicht gelöscht. Vor dem Löschen empfiehlt sich eine <b>Projektsicherung</b>: eine Datei mit dem ganzen
+            Projekt, die auf der Startseite mit „Projektsicherung einlesen“ jederzeit wiederhergestellt werden kann.
           </div>
-          <div style={{ display: 'flex', gap: 8, flex: '0 0 auto' }}>
+          <div style={{ display: 'flex', gap: 8, flex: '0 0 auto', flexWrap: 'wrap' }}>
+            <BackupButton project={project} />
             <button className="btn" onClick={() => set({ archived: !project.archived })}>
               <i className="fa-solid fa-box-archive" /> {project.archived ? 'Projekt reaktivieren' : 'Projekt archivieren'}
             </button>

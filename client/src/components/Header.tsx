@@ -30,7 +30,7 @@ export function Header() {
       ]
     : [
         { key: '/kontakte', to: '/kontakte', label: 'Firmen & Kontakte', icon: 'fa-address-book', color: 'ic-sky' },
-        { key: '/import', to: '/import', label: 'Projektimport', icon: 'fa-file-import', color: 'ic-emerald' },
+        { key: '/import', to: '/import', label: 'Baumaster-Import', icon: 'fa-file-import', color: 'ic-emerald' },
         { key: '/einstellungen', to: '/einstellungen', label: 'Einstellungen', icon: 'fa-gear', color: 'ic-slate' },
       ];
   const isActive = (t: Tab) => (project ? sub === t.key || (t.key === '' && sub === 'protokoll') : loc.pathname === t.key);
