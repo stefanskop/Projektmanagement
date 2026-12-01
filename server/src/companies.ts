@@ -7,8 +7,11 @@ import { applyMutations } from './sync';
 
 const norm = (s: string) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-function companies() {
-  return (db.prepare(`SELECT data FROM records WHERE type='company' AND deleted=0`).all() as { data: string }[]).map((r) => JSON.parse(r.data));
+function companies(includeDeleted = false) {
+  return (db.prepare(`SELECT data, deleted FROM records WHERE type='company'` + (includeDeleted ? '' : ' AND deleted=0')).all() as { data: string; deleted: number }[]).map((r) => ({
+    ...JSON.parse(r.data),
+    deleted: !!r.deleted,
+  }));
 }
 
 export function companyRoutes(app: FastifyInstance) {
@@ -38,7 +41,8 @@ export function companyRoutes(app: FastifyInstance) {
     /** Firmen anlegen, falls noch nicht vorhanden; fehlende Adresse/UID ergänzen */
     r.post('/api/companies/ensure', async (req) => {
       const { items } = (req.body || {}) as { items: { name: string; address?: string; uid?: string }[] };
-      const existing = companies();
+      // auch gelöschte Firmen berücksichtigen: eine bewusst gelöschte Firma wird nicht neu angelegt
+      const existing = companies(true);
       const muts: any[] = [];
       let created = 0;
       let updated = 0;
@@ -47,6 +51,7 @@ export function companyRoutes(app: FastifyInstance) {
         if (!name || /^projektteam$/i.test(name)) continue;
         const ex = existing.find((c) => norm(c.name) === norm(name));
         const now = new Date().toISOString();
+        if (ex?.deleted) continue;
         if (!ex) {
           const id = crypto.randomUUID();
           const set = { name, address: it.address || '', uid: it.uid || '' };

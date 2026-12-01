@@ -289,7 +289,16 @@ export interface Mutation {
   projectId?: string | null;
   baseRev: number; // Revision, auf der die Änderung beruht (0 = neu)
   set: Record<string, unknown>;
+  /** Listen-Änderungen als Einzeloperationen (werden am Server mit dem aktuellen Stand zusammengeführt) */
+  ops?: Record<string, ListOps>;
   ts: string;
+}
+
+export interface ListOps {
+  /** Schlüsselfeld der Listeneinträge ('' = Einträge sind selbst Zeichenketten) */
+  key: string;
+  add: unknown[];
+  remove: string[];
 }
 
 export interface PushResult {

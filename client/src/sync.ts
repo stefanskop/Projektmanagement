@@ -2,6 +2,7 @@
 import { ldb, getMeta, setMeta, onLocalWrite, putBlob, rowToBlob } from './db';
 import { api, ApiError } from './api';
 import type { AnyRecord, PullResult, PushResult, FileMeta } from '../../shared/src/index';
+import { applyListOps } from '../../shared/src/index';
 
 export type SyncState = { status: 'idle' | 'syncing' | 'offline' | 'error'; pending: number; lastSync?: string; message?: string };
 
@@ -94,7 +95,11 @@ async function applyRecords(records: AnyRecord[]) {
       const pending = await ldb.outbox.where('id').equals(r.id).toArray();
       let merged: any = r;
       // noch nicht hochgeladene lokale Änderungen bleiben erhalten
-      for (const p of pending) merged = { ...merged, ...p.set };
+      for (const p of pending) {
+        merged = { ...merged, ...p.set };
+        // noch ausstehende Listenänderungen auf den Serverstand anwenden
+        for (const [f, op] of Object.entries(p.ops || {})) merged[f] = applyListOps(r ? (r as any)[f] : [], op);
+      }
       await ldb.records.put(merged);
     }
   });

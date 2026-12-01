@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { db } from './db';
 import { authenticate, type AuthUser } from './auth';
-import { DEFAULT_SETTINGS, type Mutation, type PushResult, type PullResult } from '../../shared/src/index';
+import { DEFAULT_SETTINGS, applyListOps, type Mutation, type PushResult, type PullResult } from '../../shared/src/index';
 
 const GLOBAL_TYPES = new Set(['settings', 'company', 'contact']);
 const PROJECT_TYPES = new Set(['project', 'protocol', 'item', 'entry', 'file', 'plan']);
@@ -114,13 +114,20 @@ export function applyMutations(user: AuthUser, device: string | undefined, muts:
           for (const f of JSON.parse(c.fields)) others.add(f);
         }
         for (const [k, v] of Object.entries(m.set)) {
-          if (others.has(k) && JSON.stringify(cur[k]) !== JSON.stringify(v) && !k.startsWith('updated'))
+          if (others.has(k) && JSON.stringify(cur[k]) !== JSON.stringify(v) && !k.startsWith('updated') && !(m.ops && k in m.ops))
             res.conflicts.push({ id: m.id, field: k, theirs: cur[k], mine: v });
         }
       }
       const now = new Date().toISOString();
       const set = { ...m.set };
       delete (set as any).rev;
+      // Listenfelder: Einzeloperationen auf den aktuellen Serverstand anwenden (kein Überschreiben fremder Änderungen)
+      if (existing && m.ops) {
+        for (const [f, op] of Object.entries(m.ops)) {
+          if (!op || !Array.isArray(op.add) || !Array.isArray(op.remove)) continue;
+          (set as any)[f] = applyListOps(Array.isArray(cur[f]) ? cur[f] : [], op);
+        }
+      }
       const data = { ...cur, ...set, id: m.id, type: m.type, updatedAt: now, updatedBy: user.id };
       if (!existing) {
         data.createdAt = data.createdAt || now;

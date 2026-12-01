@@ -196,3 +196,41 @@ export function parseDeDate(s: string): string | null {
 export const isOpenStatus = (s: string) => s === 'offen' || s === 'behoben';
 
 export const STATUS_LABEL: Record<string, string> = { info: 'Info', offen: 'Offen', behoben: 'Behoben gemeldet', erledigt: 'Erledigt' };
+
+/** Listenfelder, deren Änderungen feldgenau zusammengeführt werden (Feld → Schlüssel des Eintrags) */
+export const LIST_FIELDS: Record<string, string> = {
+  participants: 'contactId',
+  attendees: 'contactId',
+  itemIds: '',
+  memberUserIds: '',
+  observerIds: '',
+  fileIds: '',
+  planFolders: '',
+  sentFileIds: '',
+  planMarkers: '',
+};
+
+const listKey = (x: any, key: string) => (key ? String(x?.[key]) : typeof x === 'string' ? x : JSON.stringify(x));
+
+/** Unterschied zwischen alter und neuer Liste als Einzeloperationen */
+export function listDiff(before: unknown[] | undefined, after: unknown[] | undefined, key: string) {
+  const b = new Map((before || []).map((x) => [listKey(x, key), JSON.stringify(x)]));
+  const a = new Map((after || []).map((x) => [listKey(x, key), x]));
+  const add: unknown[] = [];
+  for (const [k, v] of a) if (b.get(k) !== JSON.stringify(v)) add.push(v);
+  const remove = [...b.keys()].filter((k) => !a.has(k));
+  return { key, add, remove };
+}
+
+/** Einzeloperationen auf den aktuellen Stand anwenden (Reihenfolge bleibt, Neues wird angehängt) */
+export function applyListOps(current: unknown[] | undefined, ops: { key: string; add: unknown[]; remove: string[] }) {
+  const rm = new Set(ops.remove);
+  const out = (current || []).filter((x) => !rm.has(listKey(x, ops.key)));
+  for (const v of ops.add) {
+    const k = listKey(v, ops.key);
+    const i = out.findIndex((x) => listKey(x, ops.key) === k);
+    if (i >= 0) out[i] = v;
+    else out.push(v);
+  }
+  return out;
+}

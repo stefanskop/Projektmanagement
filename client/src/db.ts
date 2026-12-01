@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { AnyRecord, Mutation, RecordType } from '../../shared/src/index';
-import { normalize, uuid } from '../../shared/src/index';
+import { normalize, uuid, LIST_FIELDS, listDiff } from '../../shared/src/index';
 
 export interface BlobRow {
   id: string;
@@ -68,7 +68,16 @@ export async function save<T extends AnyRecord>(type: RecordType, id: string | n
     const full = { ...(existing || { createdAt: now }), ...set, id: rid, type, projectId: pid, updatedAt: now } as AnyRecord;
     await ldb.records.put(full);
     const setWithCreate = existing ? { ...set } : { ...set, createdAt: now, projectId: pid };
-    await ldb.outbox.add({ mid: uuid(), id: rid, type, projectId: pid, baseRev: existing?.rev || 0, set: setWithCreate as any, ts: now });
+    // Listenfelder zusätzlich als Einzeloperationen senden → am Server zusammengeführt statt überschrieben
+    let ops: Mutation['ops'];
+    if (existing) {
+      for (const [f, key] of Object.entries(LIST_FIELDS)) {
+        if (!(f in set) || !Array.isArray((set as any)[f])) continue;
+        const d = listDiff((existing as any)[f], (set as any)[f], key);
+        (ops ||= {})[f] = d;
+      }
+    }
+    await ldb.outbox.add({ mid: uuid(), id: rid, type, projectId: pid, baseRev: existing?.rev || 0, set: setWithCreate as any, ops, ts: now });
   });
   afterWrite();
   return rid;
