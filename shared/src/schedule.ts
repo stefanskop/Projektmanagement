@@ -1,6 +1,6 @@
 // Terminplan: Arbeitskalender (österr. Feiertage, Weihnachtspause), Terminberechnung
 // (Vorwärts-/Rückwärtsrechnung, Puffer, kritischer Weg) und Austausch mit MS Project (XML).
-import type { Schedule, ScheduleCalendar, Task, TaskLink, LinkType, TaskConstraint } from './model';
+import type { Schedule, ScheduleCalendar, ScheduleDisplay, Task, TaskLink, LinkType, TaskConstraint } from './model';
 
 // ---------------------------------------------------------------- Datum
 const DAY = 86400000;
@@ -915,4 +915,44 @@ ${tasksXml}
 </Tasks>
 </Project>
 `;
+}
+
+// ---------------------------------------------------------------- Darstellung
+export const DEFAULT_DISPLAY: ScheduleDisplay = {
+  fontSize: 13,
+  pdfFont: 1,
+  colors: { task: '#4a86c5', critical: '#e0336f', summary: '#1f2937', milestone: '#111111' },
+  label: 'firma',
+  byCompany: false,
+  companyColors: {},
+};
+
+export function normalizeDisplay(d?: Partial<ScheduleDisplay> | null): ScheduleDisplay {
+  return { ...DEFAULT_DISPLAY, ...(d || {}), colors: { ...DEFAULT_DISPLAY.colors, ...(d?.colors || {}) }, companyColors: { ...(d?.companyColors || {}) } };
+}
+
+/** Farbpalette für Balken, Text und Markierung */
+export const PALETTE = ['#4a86c5', '#1f5d99', '#0ea5e9', '#14b8a6', '#22c55e', '#84cc16', '#eab308', '#f59e0b', '#f97316', '#ef4444', '#e0336f', '#a855f7', '#8b5cf6', '#78716c', '#64748b', '#111111'];
+export const ROW_PALETTE = ['#fef9c3', '#dcfce7', '#dbeafe', '#fce7f3', '#ffedd5', '#ede9fe', '#e5e7eb'];
+
+/** Farbe abdunkeln (für Rahmen) */
+export function darken(hex: string, f = 0.35) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const c = (v: number) => Math.round(v * (1 - f)).toString(16).padStart(2, '0');
+  return '#' + c((n >> 16) & 255) + c((n >> 8) & 255) + c(n & 255);
+}
+
+/** Balkenfarbe eines Vorgangs: eigene Farbe > Firmenfarbe > kritischer Weg > Standard */
+export function barColors(t: Task, c: { summary: boolean; milestone: boolean; critical: boolean }, disp: ScheduleDisplay, showCritical: boolean) {
+  const crit = showCritical && c.critical;
+  const own = t.style?.bar || (disp.byCompany && t.companyId ? disp.companyColors[t.companyId] : '') || '';
+  let fill: string;
+  if (c.summary) fill = own || (crit ? darken(disp.colors.critical, 0.3) : disp.colors.summary);
+  else if (c.milestone) fill = own || (crit ? disp.colors.critical : disp.colors.milestone);
+  else fill = own || (crit ? disp.colors.critical : disp.colors.task);
+  // eigene Farbe + kritisch: roter Rahmen, damit der kritische Weg sichtbar bleibt
+  const stroke = crit && own ? disp.colors.critical : darken(fill);
+  return { fill, stroke, critOutline: crit && !!own };
 }

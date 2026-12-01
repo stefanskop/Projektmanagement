@@ -304,6 +304,32 @@ export interface Schedule extends BaseRecord {
   /** Herkunft beim Import aus MS Project */
   source?: { fileId?: string | null; name: string; importedAt: string } | null;
   note?: string;
+  /** Darstellung (Schrift, Farben, Beschriftung) */
+  display?: Partial<ScheduleDisplay> | null;
+}
+
+export interface ScheduleDisplay {
+  /** Grundschriftgröße am Bildschirm (px) */
+  fontSize: number;
+  /** Schriftfaktor im PDF (1 = Standard) */
+  pdfFont: number;
+  colors: { task: string; critical: string; summary: string; milestone: string };
+  /** Beschriftung neben den Balken */
+  label: 'firma' | 'name' | 'beides' | 'keine';
+  /** Balken in der Farbe der Firma */
+  byCompany: boolean;
+  companyColors: Record<string, string>;
+}
+
+/** Darstellung eines einzelnen Vorgangs */
+export interface TaskStyle {
+  bar?: string | null;
+  text?: string | null;
+  row?: string | null;
+  bold?: boolean;
+  italic?: boolean;
+  /** Textgröße relativ (1 = normal) */
+  size?: number;
 }
 
 /** FS = Ende-Anfang (EA), SS = Anfang-Anfang (AA), FF = Ende-Ende (EE), SF = Anfang-Ende (AE) */
@@ -350,6 +376,7 @@ export interface Task extends BaseRecord {
   /** weitere Felder aus MS Project (Text1 …, Ressourcen) */
   fields?: Record<string, string>;
   msUid?: string;
+  style?: TaskStyle | null;
 }
 
 export type AnyRecord = Settings | Company | Contact | Project | Protocol | Item | Entry | FileMeta | Plan | Schedule | Task;

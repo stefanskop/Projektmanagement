@@ -1,4 +1,4 @@
-import { normalizeCalendar } from './schedule';
+import { normalizeCalendar, normalizeDisplay } from './schedule';
 import type { AnyRecord, PdfLayout, Settings, Project, Protocol, Item, Entry, Contact, Company, FileMeta, Plan } from './model';
 
 export const DEFAULT_PDF: PdfLayout = {
@@ -119,6 +119,7 @@ export function normalize<T extends AnyRecord>(r: T): T {
     case 'schedule': {
       const s = fill(r, { name: 'Terminplan', start: '' }) as any;
       s.calendar = normalizeCalendar(s.calendar);
+      s.display = normalizeDisplay(s.display);
       return s as T;
     }
     case 'task':

@@ -27,6 +27,12 @@ import {
   holidaysAT,
   normalizeCalendar,
   DEFAULT_CALENDAR,
+  normalizeDisplay,
+  barColors,
+  PALETTE,
+  ROW_PALETTE,
+  type ScheduleDisplay,
+  type TaskStyle,
   LINK_DE,
   LINK_LABEL,
   CONSTRAINT_LABEL,
@@ -48,7 +54,8 @@ import {
 type D = ReturnType<typeof useProjectData>;
 type Zoom = 'tag' | 'woche' | 'monat' | 'quartal';
 const PPD: Record<Zoom, number> = { tag: 26, woche: 7, monat: 2.2, quartal: 0.8 };
-const ROW = 30;
+/** Zeilenhöhe – hängt von der eingestellten Schriftgröße ab */
+let ROW = 30;
 const MONTHS = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const MONTHS_LONG = ['Jänner', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -159,6 +166,8 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   const byId = useMemo(() => new Map(sorted.map((t) => [t.id, t])), [sorted]);
   const { children } = useMemo(() => outline(sorted), [sorted]);
   const projComp = projectCompanies(project, contactMap, companyMap);
+  const disp = normalizeDisplay(schedule.display);
+  ROW = Math.max(30, Math.round(disp.fontSize * 2.3));
 
   const key = 'pm-gantt-' + schedule.id;
   const [collapsed, setCollapsed] = useState<string[]>(() => ls.get(key + '-c', []));
@@ -167,7 +176,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   const [leftW, setLeftW] = useState<number>(() => ls.get('pm-gantt-leftw', 760));
   const [sel, setSel] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ id: string; col: string } | null>(null);
-  const [dialog, setDialog] = useState<null | 'task' | 'calendar' | 'pdf' | 'schedule'>(null);
+  const [dialog, setDialog] = useState<null | 'task' | 'calendar' | 'pdf' | 'schedule' | 'format' | 'display'>(null);
   const [multi, setMulti] = useState(false);
   const [busy, setBusy] = useState('');
   useEffect(() => ls.set(key + '-c', collapsed), [collapsed]);
@@ -497,6 +506,9 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
         </span>
         <div className="grow" />
         {busy && <span className="badge orange">{busy}</span>}
+        <button className="btn" onClick={() => setDialog('display')} title="Darstellung: Schriftgröße, Farben, Farbe je Firma, Beschriftung">
+          <i className="fa-solid fa-brush" /> Darstellung
+        </button>
         <button className="btn" onClick={() => setDialog('calendar')} title="Arbeitskalender: Feiertage, Weihnachtspause, Betriebsurlaub">
           <i className="fa-regular fa-calendar-days" /> Kalender
         </button>
@@ -539,6 +551,9 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
         </button>
         <button className="btn small" disabled={!prim} onClick={() => setDialog('task')} title="Vorgang bearbeiten (Doppelklick)">
           <i className="fa-solid fa-pen" />
+        </button>
+        <button className="btn small" disabled={!sel.length} onClick={() => setDialog('format')} title="Format der ausgewählten Vorgänge: Farbe, Text, Größe">
+          <i className="fa-solid fa-palette" /> Format
         </button>
         <button className="btn small danger" disabled={!sel.length} onClick={del} title="Löschen">
           <i className="fa-regular fa-trash-can" />
@@ -584,7 +599,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           </span>
         )}
       </div>
-      <div className="gantt">
+      <div className="gantt" style={{ fontSize: disp.fontSize, ['--gr' as any]: ROW + 'px' }}>
         <div className="g-left" ref={L} onScroll={() => onScroll('l')} style={{ width: leftW }}>
           <GridTable
             visible={visible}
@@ -606,6 +621,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
             companies={companies}
             baseline={baselineOn}
             linkedCount={(id) => linkedItems(id).length}
+            disp={disp}
             onAdd={() => insert(false)}
           />
         </div>
@@ -621,6 +637,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
             sel={sel}
             opt={{ ...opt, baseline: baselineOn }}
             companyMap={companyMap}
+            disp={disp}
             onClick={click}
             onOpen={(id) => {
               setSel([id]);
@@ -662,6 +679,24 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           onSave={(patch) => saveTask(prim.id, patch, pid).then(() => setDialog(null))}
         />
       )}
+      {dialog === 'format' && (
+        <FormatDialog
+          tasks={sorted.filter((t) => sel.includes(t.id))}
+          onClose={() => setDialog(null)}
+          onApply={async (patch, reset) => {
+            for (const t of sorted.filter((x) => sel.includes(x.id))) await saveTask(t.id, { style: reset ? null : { ...(t.style || {}), ...patch } }, pid);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog === 'display' && (
+        <DisplayDialog
+          schedule={schedule}
+          disp={disp}
+          companies={[...new Set(sorted.map((t) => t.companyId).filter(Boolean) as string[])].map((id) => companyMap.get(id)).filter(Boolean) as Company[]}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === 'calendar' && <CalendarDialog schedule={schedule} calc={calc} onClose={() => setDialog(null)} />}
       {dialog === 'schedule' && <ScheduleDialog schedule={schedule} onClose={() => setDialog(null)} onCopy={copySchedule} onDelete={deleteSchedule} />}
       {dialog === 'pdf' && (
@@ -685,6 +720,190 @@ async function newSchedule(pid: string, onChoose: (id: string) => void) {
   const name = prompt('Bezeichnung des neuen Terminplans', 'Detailterminplan');
   if (!name) return;
   onChoose(await save<Schedule>('schedule', null, { name, start: todayIso(), calendar: { ...DEFAULT_CALENDAR } }, pid));
+}
+
+// ------------------------------------------------------------------ Darstellung
+function textStyle(st: TaskStyle | null | undefined, base: number): React.CSSProperties {
+  if (!st) return {};
+  return {
+    color: st.text || undefined,
+    fontWeight: st.bold ? 700 : undefined,
+    fontStyle: st.italic ? 'italic' : undefined,
+    fontSize: st.size && st.size !== 1 ? Math.round(base * st.size) : undefined,
+  };
+}
+
+const SIZES: [number, string][] = [
+  [0.85, 'klein'],
+  [1, 'normal'],
+  [1.15, 'groß'],
+  [1.3, 'sehr groß'],
+];
+
+function ColorPick({ value, onChange, colors, none = 'Standard' }: { value?: string | null; onChange: (c: string | null) => void; colors: string[]; none?: string }) {
+  return (
+    <div className="cpick">
+      <button type="button" className={'cp none' + (!value ? ' on' : '')} onClick={() => onChange(null)} title={none}>
+        {none}
+      </button>
+      {colors.map((c) => (
+        <button type="button" key={c} className={'cp' + (value === c ? ' on' : '')} style={{ background: c }} onClick={() => onChange(c)} title={c} />
+      ))}
+      <label className="cp custom" title="Eigene Farbe">
+        <input type="color" value={value || '#4a86c5'} onChange={(e) => onChange(e.target.value)} />
+        <i className="fa-solid fa-eye-dropper" />
+      </label>
+    </div>
+  );
+}
+
+/** Format der ausgewählten Vorgänge */
+function FormatDialog({ tasks, onClose, onApply }: { tasks: Task[]; onClose: () => void; onApply: (patch: TaskStyle, reset?: boolean) => void }) {
+  const first = tasks[0]?.style || {};
+  const [st, setSt] = useState<TaskStyle>({ bar: first.bar ?? null, text: first.text ?? null, row: first.row ?? null, bold: !!first.bold, italic: !!first.italic, size: first.size || 1 });
+  const set = (x: Partial<TaskStyle>) => setSt({ ...st, ...x });
+  return (
+    <Modal
+      title={tasks.length === 1 ? `Format: ${tasks[0].name}` : `Format für ${tasks.length} Vorgänge`}
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn" onClick={() => onApply({}, true)} title="Eigene Formatierung entfernen">
+            Zurücksetzen
+          </button>
+          <div className="grow" />
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" onClick={() => onApply(st)}>
+            Übernehmen
+          </button>
+        </>
+      }
+    >
+      <div className="f-label">Balkenfarbe</div>
+      <ColorPick value={st.bar} onChange={(c) => set({ bar: c })} colors={PALETTE} />
+      <div className="f-label">Textfarbe</div>
+      <ColorPick value={st.text} onChange={(c) => set({ text: c })} colors={PALETTE} />
+      <div className="f-label">Zeile hervorheben</div>
+      <ColorPick value={st.row} onChange={(c) => set({ row: c })} colors={ROW_PALETTE} none="keine" />
+      <div className="row" style={{ alignItems: 'center', marginTop: 10 }}>
+        <label className="f" style={{ maxWidth: 200 }}>
+          Textgröße
+          <select value={st.size || 1} onChange={(e) => set({ size: +e.target.value })}>
+            {SIZES.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="check" style={{ flex: 'none' }}>
+          <input type="checkbox" checked={!!st.bold} onChange={(e) => set({ bold: e.target.checked })} /> <b>fett</b>
+        </label>
+        <label className="check" style={{ flex: 'none' }}>
+          <input type="checkbox" checked={!!st.italic} onChange={(e) => set({ italic: e.target.checked })} /> <i>kursiv</i>
+        </label>
+      </div>
+      <div className="fmt-prev" style={{ background: st.row || '#fff' }}>
+        <span style={textStyle(st, 13)}>{tasks[0]?.name || 'Vorgang'}</span>
+        <span className="fmt-bar" style={{ background: st.bar || '#4a86c5' }} />
+      </div>
+      <p className="small muted">Gilt am Bildschirm und im PDF. Eine eigene Balkenfarbe hat Vorrang vor Firmenfarbe und kritischem Weg; kritische Vorgänge bekommen dann einen roten Rahmen.</p>
+    </Modal>
+  );
+}
+
+/** Darstellung des ganzen Terminplans */
+function DisplayDialog({ schedule, disp, companies, onClose }: { schedule: Schedule; disp: ScheduleDisplay; companies: Company[]; onClose: () => void }) {
+  const [d, setD] = useState<ScheduleDisplay>(disp);
+  const col = (k: keyof ScheduleDisplay['colors'], label: string) => (
+    <>
+      <div className="f-label">{label}</div>
+      <ColorPick value={d.colors[k]} onChange={(c) => setD({ ...d, colors: { ...d.colors, [k]: c || normalizeDisplay(null).colors[k] } })} colors={PALETTE} />
+    </>
+  );
+  return (
+    <Modal
+      title="Darstellung des Terminplans"
+      wide
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn" onClick={() => setD(normalizeDisplay(null))}>
+            Standard wiederherstellen
+          </button>
+          <div className="grow" />
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" onClick={() => save<Schedule>('schedule', schedule.id, { display: d }).then(onClose)}>
+            Speichern
+          </button>
+        </>
+      }
+    >
+      <div className="grid3">
+        <label className="f">
+          Schriftgröße Bildschirm
+          <select value={d.fontSize} onChange={(e) => setD({ ...d, fontSize: +e.target.value })}>
+            {[11, 12, 13, 14, 15, 16, 18, 20].map((v) => (
+              <option key={v} value={v}>
+                {v} px{v === 13 ? ' (Standard)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="f">
+          Schriftgröße PDF
+          <select value={d.pdfFont} onChange={(e) => setD({ ...d, pdfFont: +e.target.value })}>
+            {[0.8, 0.9, 1, 1.15, 1.3, 1.5].map((v) => (
+              <option key={v} value={v}>
+                {Math.round(v * 100)} %{v === 1 ? ' (Standard)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="f">
+          Beschriftung neben den Balken
+          <select value={d.label} onChange={(e) => setD({ ...d, label: e.target.value as ScheduleDisplay['label'] })}>
+            <option value="firma">Firma</option>
+            <option value="name">Vorgangsname</option>
+            <option value="beides">Vorgangsname · Firma</option>
+            <option value="keine">keine</option>
+          </select>
+        </label>
+      </div>
+      {col('task', 'Vorgänge')}
+      {col('critical', 'Kritischer Weg')}
+      {col('summary', 'Sammelvorgänge')}
+      {col('milestone', 'Meilensteine')}
+      <label className="check" style={{ marginTop: 12 }}>
+        <input type="checkbox" checked={d.byCompany} onChange={(e) => setD({ ...d, byCompany: e.target.checked })} /> <b>Balken in der Farbe der Firma</b> (z.B. je Gewerk eine Farbe)
+      </label>
+      {d.byCompany && (
+        <div className="comp-colors">
+          {!companies.length && <p className="small muted">Noch keinem Vorgang ist eine Firma zugeordnet.</p>}
+          {companies.map((c, i) => (
+            <div key={c.id} className="row" style={{ alignItems: 'center', flexWrap: 'nowrap' }}>
+              <span style={{ flex: '0 0 220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</span>
+              <ColorPick
+                value={d.companyColors[c.id] || null}
+                onChange={(v) => {
+                  const cc = { ...d.companyColors };
+                  if (v) cc[c.id] = v;
+                  else delete cc[c.id];
+                  setD({ ...d, companyColors: cc });
+                }}
+                colors={PALETTE.slice(0, 13)}
+                none={i === 0 ? 'Standard' : 'Std.'}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
 }
 
 // ------------------------------------------------------------------ Tabelle
@@ -734,6 +953,7 @@ function GridTable(p: {
   baseline: boolean;
   linkedCount: (id: string) => number;
   onAdd: () => void;
+  disp: ScheduleDisplay;
 }) {
   const { calc, sel, editing } = p;
   const cols = ['nr', 'ind', 'name', 'dur', 'start', 'finish', 'preds', 'company', 'pct', ...(p.baseline ? ['var'] : [])];
@@ -820,7 +1040,9 @@ function GridTable(p: {
               <span className="g-caret" />
             )}
             {t.milestone && <i className="fa-solid fa-diamond g-ms" />}
-            <span className="g-txt">{t.name}</span>
+            <span className="g-txt" style={textStyle(t.style, p.disp.fontSize)}>
+              {t.name}
+            </span>
           </span>
         );
       case 'dur':
@@ -860,6 +1082,7 @@ function GridTable(p: {
           <div
             key={t.id}
             className={'g-row' + (sel.includes(t.id) ? ' sel' : '') + (c.summary ? ' sum' : '') + (c.inactive ? ' inactive' : '')}
+            style={t.style?.row && !sel.includes(t.id) ? { background: t.style.row } : undefined}
             onClick={(e) => p.onClick(t.id, e)}
             onDoubleClick={() => p.onOpen(t.id)}
           >
@@ -949,6 +1172,7 @@ function GanttChart(p: {
   sel: string[];
   opt: { critical: boolean; links: boolean; baseline: boolean };
   companyMap: Map<string, Company>;
+  disp: ScheduleDisplay;
   onClick: (id: string, e: React.PointerEvent) => void;
   onOpen: (id: string) => void;
   onMove: (t: Task, days: number) => Promise<void>;
@@ -1075,7 +1299,13 @@ function GanttChart(p: {
         ))}
         {p.zoom !== 'tag' &&
           tl.bottom.map((s, i) => <div key={'l' + i} className="g-vline" style={{ left: s.x }} />)}
-        {visible.map((t, i) => (p.sel.includes(t.id) ? <div key={'s' + t.id} className="g-selrow" style={{ top: i * ROW }} /> : null))}
+        {visible.map((t, i) =>
+          p.sel.includes(t.id) ? (
+            <div key={'s' + t.id} className="g-selrow" style={{ top: i * ROW }} />
+          ) : t.style?.row ? (
+            <div key={'s' + t.id} className="g-selrow" style={{ top: i * ROW, background: t.style.row, opacity: 0.6 }} />
+          ) : null,
+        )}
         {today >= tl.from && today <= tl.to && <div className="g-today" style={{ left: tl.x(today) + tl.ppd / 2 }} title={'Heute ' + fmtDate(today)} />}
         <svg className="g-svg" width={tl.width} height={H}>
           <defs>
@@ -1100,6 +1330,12 @@ function GanttChart(p: {
           const crit = opt.critical && c.critical;
           const selected = p.sel.includes(t.id);
           const comp = t.companyId ? p.companyMap.get(t.companyId)?.name : '';
+          const col = barColors(t, c, p.disp, opt.critical);
+          const bh = 16;
+          const bt = t0 + (ROW - bh) / 2;
+          const lt = { top: t0, height: ROW, lineHeight: ROW + 'px', ...textStyle(t.style, p.disp.fontSize * 0.85) };
+          const L = p.disp.label;
+          const lblText = L === 'keine' ? '' : L === 'name' ? t.name : L === 'beides' ? [t.name, comp].filter(Boolean).join(' · ') : comp || (p.zoom === 'monat' || p.zoom === 'quartal' ? t.name : '');
           const bl = opt.baseline && t.baseline ? { x1: tl.x(t.baseline.start), x2: tl.x(t.baseline.finish) + tl.ppd } : null;
           return (
             <div key={t.id}>
@@ -1111,8 +1347,8 @@ function GanttChart(p: {
                 ))}
               {c.summary ? (
                 <div
-                  className={'g-sum' + (crit ? ' crit' : '') + (selected ? ' sel' : '')}
-                  style={{ left: g.x1, width: Math.max(2, g.x2 - g.x1), top: t0 + 9 }}
+                  className={'g-sum' + (selected ? ' sel' : '')}
+                  style={{ left: g.x1, width: Math.max(2, g.x2 - g.x1), top: t0 + ROW / 2 - 6, ['--c' as any]: col.fill }}
                   onPointerDown={(e) => p.onClick(t.id, e)}
                   onDoubleClick={() => p.onOpen(t.id)}
                   title={`${t.name}\n${fmtDate(c.start)} – ${fmtDate(c.finish)}`}
@@ -1120,21 +1356,28 @@ function GanttChart(p: {
               ) : c.milestone ? (
                 <>
                   <div
-                    className={'g-msb' + (crit ? ' crit' : '') + (selected ? ' sel' : '') + (c.inactive ? ' inactive' : '')}
-                    style={{ left: g.x2 - 7 + dx, top: t0 + ROW / 2 - 7, touchAction: selected ? 'none' : undefined }}
+                    className={'g-msb' + (selected ? ' sel' : '') + (c.inactive ? ' inactive' : '')}
+                    style={{ left: g.x2 - 7 + dx, top: t0 + ROW / 2 - 7, touchAction: selected ? 'none' : undefined, background: col.fill, outline: col.critOutline ? `2px solid ${p.disp.colors.critical}` : undefined }}
                     onPointerDown={(e) => startDrag(e, t, 'move')}
                     onDoubleClick={() => p.onOpen(t.id)}
                     title={`${t.name}\n${fmtDate(c.start)}`}
                   />
-                  <span className="g-lbl" style={{ left: g.x2 + 10 + dx, top: t0 + 7 }}>
-                    {fmtDate(c.start).slice(0, 6)} {p.zoom === 'tag' || p.zoom === 'woche' ? '' : t.name}
+                  <span className="g-lbl" style={{ left: g.x2 + 10 + dx, ...lt }}>
+                    {fmtDate(c.start).slice(0, 6)} {L === 'name' || L === 'beides' || p.zoom === 'monat' || p.zoom === 'quartal' ? t.name : ''}
                   </span>
                 </>
               ) : (
                 <>
                   <div
-                    className={'g-bar' + (crit ? ' crit' : '') + (selected ? ' sel' : '') + (c.inactive ? ' inactive' : '') + (t.mode === 'manual' ? ' manual' : '')}
-                    style={{ left: g.x1 + dx, width: Math.max(3, g.x2 - g.x1 + dw), top: t0 + 7, touchAction: selected ? 'none' : undefined }}
+                    className={'g-bar' + (selected ? ' sel' : '') + (c.inactive ? ' inactive' : '') + (t.mode === 'manual' ? ' manual' : '')}
+                    style={{
+                      left: g.x1 + dx,
+                      width: Math.max(3, g.x2 - g.x1 + dw),
+                      top: bt,
+                      height: bh,
+                      touchAction: selected ? 'none' : undefined,
+                      ...(c.inactive ? {} : { backgroundColor: col.fill, borderColor: col.stroke, borderWidth: col.critOutline ? 2 : 1 }),
+                    }}
                     onPointerDown={(e) => startDrag(e, t, 'move')}
                     onDoubleClick={() => p.onOpen(t.id)}
                     title={`${t.name}\n${fmtDate(c.start)} – ${fmtDate(c.finish)} (${fmtDuration(c.duration, c.unit)})${c.float > 0 ? `\nPuffer: ${c.float} AT` : ''}${c.warning ? '\n⚠ ' + c.warning : ''}`}
@@ -1145,9 +1388,9 @@ function GanttChart(p: {
                   {selected && (
                     <div className="g-lh" style={{ left: g.x2 + dw + 3, top: t0 + ROW / 2 - 6 }} onPointerDown={(e) => startDrag(e, t, 'link')} title="Ziehen zum Verknüpfen (Ende–Anfang)" />
                   )}
-                  {(comp || p.zoom === 'monat' || p.zoom === 'quartal') && (
-                    <span className="g-lbl" style={{ left: g.x2 + dx + dw + (selected ? 18 : 5), top: t0 + 7 }}>
-                      {comp || t.name}
+                  {lblText && (
+                    <span className="g-lbl" style={{ left: g.x2 + dx + dw + (selected ? 18 : 5), ...lt }}>
+                      {lblText}
                     </span>
                   )}
                 </>
@@ -1816,7 +2059,7 @@ function PdfDialog(p: {
   companyName: (id: string) => string;
   onClose: () => void;
 }) {
-  const [o, setO] = useState<Omit<SchedulePdfOptions, 'project' | 'schedule' | 'tasks' | 'calc' | 'companyName' | 'logoFileId'>>(() =>
+  const [o, setO] = useState<Omit<SchedulePdfOptions, 'project' | 'schedule' | 'tasks' | 'calc' | 'companyName' | 'logoFileId' | 'display'>>(() =>
     ls.get('pm-gantt-pdf', {
       paper: 'A3',
       from: null,
@@ -1848,6 +2091,7 @@ function PdfDialog(p: {
         calc: p.calc,
         companyName: p.companyName,
         logoFileId: p.settingsLogo,
+        display: normalizeDisplay(p.schedule.display),
       });
       const stand = p.schedule.statusDate || todayIso();
       const fname = safeName(`${p.project.number ? p.project.number + ' - ' : ''}${p.schedule.name} Stand ${fmtDate(stand)}.pdf`);
