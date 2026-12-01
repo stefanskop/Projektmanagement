@@ -78,6 +78,10 @@ export function Header() {
         <div className="grow" />
         <div className="hdr-actions">
           <SyncBadge />
+          <Link className={'hbtn' + (loc.pathname === '/suche' ? ' on' : '')} to="/suche" title="Suche & Filter über alle Protokollpunkte">
+            <i className="fa-solid fa-magnifying-glass" />
+            <span>Suche</span>
+          </Link>
           <Link className="hbtn" to="/" title="Projektliste">
             <i className="fa-solid fa-house" />
             <span>Start</span>

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { api } from '../api';
 import { useGlobal } from '../data';
 import { save, remove } from '../db';
 import { Modal } from '../components/ui';
@@ -91,20 +92,49 @@ export function CompanyForm({ value, onClose, onSaved }: { value: Partial<Compan
   const [paste, setPaste] = useState<string | null>(null);
   const f = (k: 'name' | 'address' | 'phone' | 'email' | 'uid' | 'trade' | 'web') => ({ value: c[k] || '', onChange: (e: any) => setC({ ...c, [k]: e.target.value }) });
   const q = encodeURIComponent(c.name || '');
-  const takePaste = () => {
-    const r = parsePastedCompany(paste || '');
-    const next = { ...c };
-    let n = 0;
+  const LBL: Record<string, string> = { address: 'Adresse', phone: 'Telefon', email: 'E-Mail', uid: 'UID', web: 'Webseite' };
+  /** gefundene Angaben übernehmen: leere Felder sofort, vorhandene nur nach Rückfrage (bzw. gar nicht bei automatischer Suche) */
+  const apply = (r: Partial<Record<'address' | 'phone' | 'email' | 'uid' | 'web', string>>, ask: boolean, cur = c) => {
+    const next = { ...cur };
+    const taken: string[] = [];
     (['address', 'phone', 'email', 'uid', 'web'] as const).forEach((k) => {
-      if (r[k] && r[k] !== next[k] && (!next[k] || confirm(`${k === 'address' ? 'Adresse' : k === 'phone' ? 'Telefon' : k === 'email' ? 'E-Mail' : k === 'uid' ? 'UID' : 'Webseite'} ersetzen?\n\nbisher: ${next[k]}\nneu: ${r[k]}`))) {
-        (next as any)[k] = r[k];
-        n++;
+      const v = (r[k] || '').trim();
+      if (!v || v === next[k]) return;
+      if (!next[k] || (ask && confirm(`${LBL[k]} ersetzen?\n\nbisher: ${next[k]}\nneu: ${v}`))) {
+        (next as any)[k] = v;
+        taken.push(LBL[k]);
       }
     });
     setC(next);
-    setPaste(null);
-    if (!n) alert('Im eingefügten Text wurden keine neuen Angaben (Adresse, Telefon, E-Mail, UID, Webseite) gefunden.');
+    return taken;
   };
+  const takePaste = () => {
+    const n = apply(parsePastedCompany(paste || ''), true);
+    setPaste(null);
+    if (!n.length) alert('Im eingefügten Text wurden keine neuen Angaben (Adresse, Telefon, E-Mail, UID, Webseite) gefunden.');
+  };
+  // Firmendaten von der Homepage (Impressum) holen
+  const [look, setLook] = useState<{ busy?: boolean; msg?: string; err?: boolean } | null>(null);
+  const looked = useRef(new Set<string>());
+  const cRef = useRef(c);
+  cRef.current = c;
+  const fromWeb = async (auto: boolean) => {
+    const cur = cRef.current;
+    const key = (cur.web || cur.email || '').trim().toLowerCase();
+    if (!key) return !auto && setLook({ msg: 'Bitte zuerst Webseite oder E-Mail-Adresse der Firma eintragen.', err: true });
+    if (auto && (looked.current.has(key) || (cur.address && cur.phone && cur.email && cur.uid))) return;
+    looked.current.add(key);
+    setLook({ busy: true, msg: `Suche Firmendaten auf der Homepage …` });
+    try {
+      const r = await api<{ source: string; web: string; address: string; phone: string; email: string; uid: string; fn: string }>('/api/lookup/website', { body: cur.web ? { url: cur.web } : { email: cur.email } });
+      const taken = apply(r, !auto, cRef.current);
+      setLook({ msg: taken.length ? `Übernommen von ${r.source.replace(/^https?:\/\//, '')}: ${taken.join(', ')}${r.fn ? ' · ' + r.fn : ''}` : `Auf ${r.source.replace(/^https?:\/\//, '')} keine weiteren Angaben gefunden.` });
+    } catch (e: any) {
+      setLook({ msg: e.status ? e.message : 'Server nicht erreichbar', err: true });
+    }
+  };
+  // bei neuen Firmen automatisch, sobald Webseite oder E-Mail eingetragen ist
+  const autoLook = () => !value.id && setTimeout(() => fromWeb(true), 50);
   return (
     <Modal
       title={value.id ? 'Firma bearbeiten' : 'Neue Firma'}
@@ -161,13 +191,19 @@ export function CompanyForm({ value, onClose, onSaved }: { value: Partial<Compan
         </label>
         <label className="f">
           E-Mail
-          <input {...f('email')} />
+          <input {...f('email')} onBlur={autoLook} />
         </label>
       </div>
       <label className="f">
         Webseite
-        <input {...f('web')} placeholder="www.…" />
+        <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+          <input {...f('web')} placeholder="www.…" onBlur={autoLook} />
+          <button type="button" className="btn small" style={{ flex: 'none', minWidth: 0 }} disabled={look?.busy} onClick={() => fromWeb(false)} title="Adresse, Telefon, E-Mail und UID von der Homepage (Impressum) übernehmen">
+            <i className={'fa-solid ' + (look?.busy ? 'fa-spinner fa-spin' : 'fa-globe')} /> Von Homepage holen
+          </button>
+        </span>
       </label>
+      {look?.msg && <div className={'small ' + (look.err ? 'notice' : 'muted')} style={{ margin: '-4px 0 8px' }}>{look.msg}</div>}
       <div className="lookup">
         <span className="small muted">Firmendaten nachschlagen:</span>
         <a className="btn small" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${q}+site%3Afirmenabc.at`}>

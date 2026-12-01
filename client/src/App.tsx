@@ -14,6 +14,7 @@ import { PlansPage } from './pages/Plans';
 import { DefectsPage } from './pages/Defects';
 import { KostenPage, KostenHost } from './pages/Kosten';
 import { SchedulePage } from './pages/Schedule';
+import { SearchPage } from './pages/Search';
 import { ProjectContactsPage } from './pages/ProjectContacts';
 import { useProjects } from './data';
 import { Header } from './components/Header';
@@ -121,6 +122,7 @@ export function App() {
               <Route path="/p/:pid/plaene" element={<PlansPage />} />
               <Route path="/p/:pid/protokoll/:prid" element={<ProtocolPage />} />
               <Route path="/kontakte" element={<ContactsPage />} />
+              <Route path="/suche" element={<SearchPage />} />
               <Route path="/plaene" element={<LastProject to="plaene" />} />
               <Route path="/maengel" element={<LastProject to="maengel" />} />
               <Route path="/p/:pid/maengel" element={<DefectsPage />} />
@@ -173,7 +175,7 @@ function HeaderUnlessStart() {
 
 function Main({ children }: { children: React.ReactNode }) {
   const loc = useLocation();
-  return <main className={'main' + (/^\/p\/[^/]+(\/plaene|\/maengel|\/kosten|\/termine)?\/?$/.test(loc.pathname) ? ' main-ws' : loc.pathname === '/' ? ' main-start' : '')}>{children}</main>;
+  return <main className={'main' + (/^\/p\/[^/]+(\/plaene|\/maengel|\/kosten|\/termine)?\/?$/.test(loc.pathname) || loc.pathname === '/suche' ? ' main-ws' : loc.pathname === '/' ? ' main-start' : '')}>{children}</main>;
 }
 
 export function SyncBadge() {
