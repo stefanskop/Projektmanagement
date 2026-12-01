@@ -8,6 +8,9 @@ COPY server/package.json server/
 COPY client/package.json client/
 RUN npm ci
 COPY . .
+# Versionsnummer auch in die Web-App einbauen (Erkennung veralteter Stände im Browser)
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 RUN npm run build && npm prune --omit=dev
 
 # ---- Laufzeit ----

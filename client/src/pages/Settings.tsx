@@ -5,6 +5,7 @@ import { useSettings, addFile, useFileUrl } from '../data';
 import { LazyInput, LazyTextarea, StringListEditor, Modal } from '../components/ui';
 import { SyncBadge, useUser } from '../App';
 import { MySecurity, SecurityAdminTab } from '../components/Security';
+import { APP_VERSION } from '../version';
 import type { Settings, PdfLayout, ProtocolTypeDef, UserInfo } from '../../../shared/src/index';
 
 export function SettingsPage({ onLogout }: { onLogout: () => void }) {
@@ -557,7 +558,8 @@ function VersionInfo() {
   }, []);
   return (
     <p className="muted small">
-      Programmversion (Server): <b>{v || '…'}</b>
+      Programmversion Server: <b>{v || '…'}</b> · in diesem Browser: <b>{APP_VERSION}</b>
+      {v && v !== 'offline' && v !== APP_VERSION && APP_VERSION !== 'dev' && <span className="badge orange"> veraltet – bitte „Neu laden“</span>}
       <button className="btn small" style={{ marginLeft: 10 }} onClick={() => location.reload()}>
         <i className="fa-solid fa-rotate" /> Neu laden
       </button>
