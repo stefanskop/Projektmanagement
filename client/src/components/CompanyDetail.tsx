@@ -205,7 +205,7 @@ export function CompanyDetail({ value, onClose, onSaved, onEditContact, initialT
             </label>
             <label className="f">
               Firmen-ID
-              <input {...f('extId', 'z.B. F0123')} />
+              <input {...f('extId', c.id ? 'z.B. F0123' : 'wird automatisch vergeben')} />
             </label>
           </div>
           {dup && <div className="notice">Eine Firma „{dup.name}“ gibt es bereits.</div>}

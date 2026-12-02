@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGlobal } from '../data';
-import { save, remove } from '../db';
+import { save, remove, assignMissingExtIds } from '../db';
 import { Modal } from '../components/ui';
 import { CompanyDetail, RatingPicker, companyWarnings } from '../components/CompanyDetail';
 import { CompanySyncDialog } from '../components/CompanySync';
@@ -12,6 +12,7 @@ import { TradeListDialog } from '../components/TradeList';
 
 export function ContactsPage() {
   const { companies, contacts } = useGlobal();
+  const noId = companies.filter((c) => !c.deleted && !(c.extId || "").trim()).length;
   const [q, setQ] = useState(() => sessionStorage.getItem('pw.fk.q') || '');
   const [trade, setTrade] = useState('');
   const [rate, setRate] = useState<'' | 'gut' | 'schlecht' | 'ohne'>('');
@@ -99,6 +100,19 @@ export function ContactsPage() {
         <button className="btn" onClick={() => setDups(true)} title="Doppelt angelegte Firmen finden und zusammenführen">
           <i className="fa-solid fa-code-merge" /> Dubletten
         </button>
+        {noId > 0 && (
+          <button
+            className="btn"
+            title="Allen Firmen ohne ID die nächste fortlaufende Nummer geben (F0001, F0002 …)"
+            onClick={async () => {
+              if (!confirm(`${noId} Firmen haben noch keine ID.\n\nJetzt fortlaufende IDs vergeben (alphabetisch, ab der höchsten vorhandenen Nummer)?`)) return;
+              const n = await assignMissingExtIds();
+              alert(`${n} Firmen-IDs vergeben.`);
+            }}
+          >
+            <i className="fa-solid fa-hashtag" /> IDs vergeben ({noId})
+          </button>
+        )}
         <button className="btn" onClick={exportXlsx} title="Gefilterte Liste als Excel">
           <i className="fa-solid fa-file-excel" />
         </button>
