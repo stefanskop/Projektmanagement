@@ -171,7 +171,10 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
 
   const key = 'pm-gantt-' + schedule.id;
   const [collapsed, setCollapsed] = useState<string[]>(() => ls.get(key + '-c', []));
-  const [zoom, setZoom] = useState<Zoom>(() => ls.get('pm-gantt-zoom', 'woche'));
+  // stufenloser Zoom: Pixel je Tag; die Skala (Tage/Wochen/Monate/Quartale) ergibt sich daraus
+  const [ppd, setPpd] = useState<number>(() => ls.get('pm-gantt-ppd', PPD[ls.get<Zoom>('pm-gantt-zoom', 'woche')]));
+  const zoom: Zoom = ppd >= 16 ? 'tag' : ppd >= 4 ? 'woche' : ppd >= 1.3 ? 'monat' : 'quartal';
+  const setZoom = (z: Zoom) => setPpd(PPD[z]);
   const [opt, setOpt] = useState(() => ls.get('pm-gantt-opt', { critical: true, baseline: true, links: true }));
   const [leftW, setLeftW] = useState<number>(() => ls.get('pm-gantt-leftw', 760));
   const [sel, setSel] = useState<string[]>([]);
@@ -180,7 +183,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   const [multi, setMulti] = useState(false);
   const [busy, setBusy] = useState('');
   useEffect(() => ls.set(key + '-c', collapsed), [collapsed]);
-  useEffect(() => ls.set('pm-gantt-zoom', zoom), [zoom]);
+  useEffect(() => ls.set('pm-gantt-ppd', ppd), [ppd]);
   useEffect(() => ls.set('pm-gantt-opt', opt), [opt]);
   useEffect(() => ls.set('pm-gantt-leftw', leftW), [leftW]);
   const primary = sel[sel.length - 1];
@@ -436,7 +439,65 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   };
 
   const baselineOn = opt.baseline && sorted.some((t) => t.baseline);
-  const tl = useMemo(() => timeline(calc, sorted, zoom), [calc, zoom]);
+  const tl = useMemo(() => timeline(calc, sorted, zoom, ppd), [calc, zoom, ppd]);
+  // Zoom um einen Punkt (Mausposition bzw. Bildmitte), das Datum dort bleibt stehen
+  const keepDate = useRef<{ date: string; ax: number } | null>(null);
+  const zoomBy = (f: number, ax?: number) => {
+    const el = R.current;
+    if (!el) return;
+    const a = ax ?? el.clientWidth / 2;
+    keepDate.current = { date: addDays(tl.from, Math.round((el.scrollLeft + a) / tl.ppd)), ax: a };
+    setPpd((p) => Math.max(0.35, Math.min(60, p * f)));
+  };
+  useEffect(() => {
+    const k = keepDate.current;
+    if (k && R.current) R.current.scrollLeft = Math.max(0, tl.x(k.date) - k.ax);
+    keepDate.current = null;
+  }, [tl]);
+  const fit = () => {
+    const el = R.current;
+    if (!el) return;
+    const days = daysBetween(calc.start, calc.finish) + 24;
+    setPpd(Math.max(0.35, Math.min(60, (el.clientWidth - 30) / days)));
+    keepDate.current = { date: addDays(calc.start, -7), ax: 0 };
+  };
+  // Strg/⌘ + Mausrad bzw. Trackpad-Pinch (Browser melden ihn als Strg+Rad) und Pinch am iPad
+  const tlRef = useRef(tl);
+  tlRef.current = tl;
+  const zoomRef = useRef(zoomBy);
+  zoomRef.current = zoomBy;
+  useEffect(() => {
+    const el = R.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomRef.current(Math.exp(-e.deltaY * 0.01), e.clientX - el.getBoundingClientRect().left);
+    };
+    let last = 1;
+    const gs = (e: any) => {
+      e.preventDefault();
+      last = 1;
+    };
+    const gc = (e: any) => {
+      e.preventDefault();
+      const f = e.scale / last;
+      last = e.scale;
+      if (Math.abs(f - 1) > 0.01) zoomRef.current(f, (e.clientX ?? el.clientWidth / 2) - el.getBoundingClientRect().left);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('gesturestart', gs as any);
+    el.addEventListener('gesturechange', gc as any);
+    return () => {
+      el.removeEventListener('wheel', wheel);
+      el.removeEventListener('gesturestart', gs as any);
+      el.removeEventListener('gesturechange', gc as any);
+    };
+  }, []);
+  const setFont = (delta: number) => {
+    const fs = Math.max(10, Math.min(22, disp.fontSize + delta));
+    if (fs !== disp.fontSize) save<Schedule>('schedule', schedule.id, { display: { ...disp, fontSize: fs } });
+  };
   const scrollToDate = (iso: string) => {
     if (R.current) R.current.scrollLeft = Math.max(0, tl.x(iso) - 80);
   };
@@ -447,14 +508,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
     const t = todayIso();
     scrollToDate(t > calc.start && t < calc.finish ? addDays(t, -14) : calc.start);
   }, [tl]);
-  const prevZoom = useRef(zoom);
-  useEffect(() => {
-    if (prevZoom.current !== zoom && R.current) {
-      const t = todayIso();
-      scrollToDate(t > calc.start && t < calc.finish ? addDays(t, -14) : calc.start);
-    }
-    prevZoom.current = zoom;
-  }, [zoom]);
+
 
   // Spaltentrenner ziehen
   const dragSplit = (e: React.PointerEvent) => {
@@ -563,12 +617,38 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           <i className="fa-regular fa-square-check" /> Mehrfach
         </label>
         <span className="g-sep" />
-        <select className="g-zoom" value={zoom} onChange={(e) => setZoom(e.target.value as Zoom)}>
+        <select
+          className="g-zoom"
+          value={zoom}
+          onChange={(e) => {
+            keepDate.current = R.current ? { date: addDays(tl.from, Math.round((R.current.scrollLeft + R.current.clientWidth / 2) / tl.ppd)), ax: R.current.clientWidth / 2 } : null;
+            setZoom(e.target.value as Zoom);
+          }}
+        >
           <option value="tag">Tage</option>
           <option value="woche">Wochen</option>
           <option value="monat">Monate</option>
           <option value="quartal">Quartale</option>
         </select>
+        <span className="g-zoombtns">
+          <button className="btn small" onClick={() => zoomBy(1 / 1.35)} title="Verkleinern (Strg + Mausrad, am iPad mit zwei Fingern)">
+            <i className="fa-solid fa-magnifying-glass-minus" />
+          </button>
+          <button className="btn small" onClick={() => zoomBy(1.35)} title="Vergrößern (Strg + Mausrad, am iPad mit zwei Fingern)">
+            <i className="fa-solid fa-magnifying-glass-plus" />
+          </button>
+          <button className="btn small" onClick={fit} title="Ganzen Terminplan auf Bildschirmbreite einpassen">
+            <i className="fa-solid fa-arrows-left-right-to-line" /> Einpassen
+          </button>
+        </span>
+        <span className="g-zoombtns">
+          <button className="btn small" onClick={() => setFont(-1)} title="Schrift kleiner">
+            A−
+          </button>
+          <button className="btn small" onClick={() => setFont(1)} title="Schrift größer (Zeilen werden mit höher)">
+            A+
+          </button>
+        </span>
         <button className="btn small" onClick={() => scrollToDate(addDays(todayIso(), -7))}>
           Heute
         </button>
@@ -1118,8 +1198,7 @@ function GridTable(p: {
 // ------------------------------------------------------------------ Zeitachse
 type TL = { from: string; to: string; ppd: number; width: number; x: (iso: string) => number; top: { x: number; w: number; label: string }[]; bottom: { x: number; w: number; label: string }[] };
 
-function timeline(calc: ScheduleCalc, sorted: Task[], zoom: Zoom): TL {
-  const ppd = PPD[zoom];
+function timeline(calc: ScheduleCalc, sorted: Task[], zoom: Zoom, ppd: number = PPD[zoom]): TL {
   const bl = sorted.flatMap((t) => (t.baseline ? [t.baseline.start, t.baseline.finish] : []));
   const lo = [calc.start, ...bl].sort()[0];
   const hi = [calc.finish, ...bl].sort().reverse()[0];
@@ -2239,5 +2318,150 @@ export function TaskLinkField({ d, taskId, disabled, onChange }: { d: D; taskId?
         </span>
       </label>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ Terminplan an Protokollpunkt anhängen
+export function AttachScheduleDialog({ d, preselectTaskId, onAttach, onClose }: { d: D; preselectTaskId?: string | null; onAttach: (files: File[]) => Promise<void>; onClose: () => void }) {
+  const settings = useSettings();
+  const { companyMap } = useGlobal();
+  const pre = preselectTaskId ? d.tasks.find((t) => t.id === preselectTaskId)?.scheduleId : undefined;
+  const [sid, setSid] = useState(pre || d.schedules[0]?.id || '');
+  const [range, setRange] = useState<'alle' | '3w' | '6w' | '3m' | 'frei'>('6w');
+  const [from, setFrom] = useState<string | null>(todayIso());
+  const [to, setTo] = useState<string | null>(addDays(todayIso(), 42));
+  const [summaryOnly, setSummaryOnly] = useState(false);
+  const [asImage, setAsImage] = useState(true);
+  const [paper, setPaper] = useState<'A3' | 'A4'>('A4');
+  const [busy, setBusy] = useState('');
+  const schedule = d.schedules.find((s) => s.id === sid);
+  const run = async () => {
+    if (!schedule) return;
+    setBusy('Erstelle Terminplan …');
+    try {
+      const tasks = d.tasks.filter((t) => t.scheduleId === schedule.id);
+      const calc = computeSchedule(schedule, tasks);
+      const sorted = sortTasks(tasks);
+      const days = { '3w': 21, '6w': 42, '3m': 92 } as Record<string, number>;
+      const a = range === 'alle' ? null : range === 'frei' ? from : addDays(todayIso(), -7);
+      const b = range === 'alle' ? null : range === 'frei' ? to : addDays(todayIso(), days[range]);
+      // nur Vorgänge im Zeitraum (samt übergeordneten Sammelvorgängen)
+      const keep = new Set<string>();
+      for (const t of sorted) {
+        const c = calc.map.get(t.id)!;
+        const inRange = (!a || c.finish >= a) && (!b || c.start <= b);
+        if (!inRange || (summaryOnly && !c.summary && t.level > 1 && !t.milestone)) continue;
+        keep.add(t.id);
+        let p = c.parentId;
+        while (p) {
+          keep.add(p);
+          p = calc.map.get(p)?.parentId ?? null;
+        }
+      }
+      const list = sorted.filter((t) => keep.has(t.id));
+      if (!list.length) throw new Error('Im gewählten Zeitraum gibt es keine Vorgänge.');
+      const blob = await generateSchedulePdf({
+        project: d.project!,
+        schedule,
+        tasks: list,
+        calc,
+        companyName: (id) => companyMap.get(id)?.name || '',
+        logoFileId: settings.logoFileId,
+        paper,
+        from: a ? addDays(a, -3) : null,
+        to: b ? addDays(b, 3) : null,
+        critical: true,
+        baseline: tasks.some((t) => t.baseline),
+        links: true,
+        collapsed: false,
+        onePage: true,
+        cols: { dur: paper === 'A3', start: true, finish: true, preds: false, company: true, pct: false },
+        display: normalizeDisplay(schedule.display),
+      });
+      const label = `${schedule.name}${a ? ` ${fmtDate(a)}–${fmtDate(b)}` : ''}`.replace(/[\\/:*?"<>|]+/g, '_');
+      const files = [new File([blob], `Terminplan ${label}.pdf`, { type: 'application/pdf' })];
+      if (asImage) {
+        setBusy('Erstelle Bild …');
+        const { pdfPageToJpeg } = await import('../planrender');
+        files.unshift(new File([await pdfPageToJpeg(blob)], `Terminplan ${label}.jpg`, { type: 'image/jpeg' }));
+      }
+      setBusy('Hänge an …');
+      await onAttach(files);
+      onClose();
+    } catch (e: any) {
+      alert(e.message || String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <Modal
+      title="Terminplan anhängen"
+      onClose={onClose}
+      actions={
+        <>
+          {busy && <span className="badge orange">{busy}</span>}
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" disabled={!schedule || !!busy} onClick={run}>
+            Anhängen
+          </button>
+        </>
+      }
+    >
+      {!d.schedules.length ? (
+        <p>Für dieses Projekt gibt es noch keinen Terminplan (Reiter 05 Terminplan).</p>
+      ) : (
+        <>
+          <label className="f">
+            Terminplan
+            <select value={sid} onChange={(e) => setSid(e.target.value)}>
+              {d.schedules.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="f-label">Zeitraum</div>
+          <div className="kc-seg" style={{ flexWrap: 'wrap' }}>
+            {(
+              [
+                ['3w', 'Nächste 3 Wochen'],
+                ['6w', 'Nächste 6 Wochen'],
+                ['3m', 'Nächste 3 Monate'],
+                ['alle', 'Gesamt'],
+                ['frei', 'Von – bis'],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={k} className={range === k ? 'on' : ''} onClick={() => setRange(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          {range === 'frei' && (
+            <div className="grid2" style={{ marginTop: 8 }}>
+              <DateInput value={from} onChange={setFrom} />
+              <DateInput value={to} onChange={setTo} />
+            </div>
+          )}
+          <p className="small muted">Es werden nur Vorgänge gezeigt, die im Zeitraum liegen (mit ihren Sammelvorgängen); „Nächste …“ beginnt eine Woche vor heute.</p>
+          <label className="check">
+            <input type="checkbox" checked={summaryOnly} onChange={(e) => setSummaryOnly(e.target.checked)} /> nur Übersicht (Sammelvorgänge und Meilensteine)
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={asImage} onChange={(e) => setAsImage(e.target.checked)} /> zusätzlich als Bild anhängen – erscheint direkt im Protokoll-PDF
+          </label>
+          <label className="f" style={{ maxWidth: 200, marginTop: 8 }}>
+            Format
+            <select value={paper} onChange={(e) => setPaper(e.target.value as 'A3' | 'A4')}>
+              <option value="A4">A4 quer</option>
+              <option value="A3">A3 quer</option>
+            </select>
+          </label>
+        </>
+      )}
+    </Modal>
   );
 }

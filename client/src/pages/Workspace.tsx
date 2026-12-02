@@ -1,5 +1,6 @@
 // Arbeitsansicht: Projekt → Protokollart → Protokoll → Punkt → Bearbeitung
-import { TaskLinkField } from './Schedule';
+import { TaskLinkField, AttachScheduleDialog } from './Schedule';
+import { AudioRecordDialog } from '../components/AudioRecorder';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { save, remove, getRec } from '../db';
@@ -512,7 +513,7 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
     return save<Entry>('entry', null, { itemId: item.id, protocolId: protocol.id, date, text: null, addendum: today > protocol.date, fileIds: [] }, protocol.projectId);
   };
   // Anhänge kommen in den jüngsten bearbeitbaren Eintrag dieses Protokolls
-  const attach = async (files: FileList | null) => {
+  const attach = async (files: FileList | File[] | null) => {
     if (!files?.length || ro) return;
     const target = [...entries].reverse().find((e) => e.protocolId === protocol.id);
     let targetId = target?.id;
@@ -532,6 +533,8 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
     if (isOrigin && !elsewhere) await remove('item', item.id);
     onRemoved();
   };
+  const [schedDlg, setSchedDlg] = useState(false);
+  const [audioDlg, setAudioDlg] = useState(false);
   const attachments = entries.flatMap((e) => e.fileIds.map((fid) => ({ fid, entry: e, editable: !ro && e.protocolId === protocol.id })));
 
   return (
@@ -698,6 +701,8 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
       </div>
 
       <MarkerSection d={d} item={item} ro={ro} onSet={(planMarkers) => setItem({ planMarkers })} />
+      {audioDlg && <AudioRecordDialog onAttach={(f) => attach([f])} onClose={() => setAudioDlg(false)} />}
+      {schedDlg && <AttachScheduleDialog d={d} preselectTaskId={item.taskId} onAttach={(files) => attach(files)} onClose={() => setSchedDlg(false)} />}
 
       <div className="attach">
         <div className="attach-h">
@@ -713,6 +718,14 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
                 📎 Datei
                 <input type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ''))} />
               </label>
+              <button className="btn small" onClick={() => setAudioDlg(true)} title="Sprachnotiz aufnehmen und anhängen">
+                🎙 Audio
+              </button>
+              {!!d.schedules.length && (
+                <button className="btn small" onClick={() => setSchedDlg(true)} title="Terminplan (ganz oder Zeitraum) als PDF und Bild anhängen">
+                  📅 Terminplan
+                </button>
+              )}
             </>
           )}
         </div>
@@ -776,6 +789,7 @@ function Attachment({ id, meta, editable, origin, onRemove, onReplace, projectId
   const { url, retry } = useFileUrlEx(id);
   const [big, setBig] = useState(false);
   const isImg = meta?.mime?.startsWith('image/');
+  const isAudio = meta?.mime?.startsWith('audio/');
   useEffect(() => {
     if (!big) return;
     const k = (e: KeyboardEvent) => e.key === 'Escape' && setBig(false);
@@ -787,6 +801,11 @@ function Attachment({ id, meta, editable, origin, onRemove, onReplace, projectId
     <div className="att">
       {isImg ? (
         url ? <img src={url} alt="" onClick={() => setBig(true)} onError={retry} /> : <div className="att-ph">lädt…</div>
+      ) : isAudio ? (
+        <div className="att-file att-audio">
+          🎙 <span>{meta?.name || 'Sprachnotiz'}</span>
+          {url ? <audio controls preload="none" src={url} /> : <span className="muted small">lädt…</span>}
+        </div>
       ) : (
         <a className="att-file" href={url} download={meta?.name} target="_blank" rel="noreferrer">
           📄 <span>{meta?.name || 'Datei'}</span>

@@ -99,3 +99,24 @@ export async function planSnippet(fileId: string, mime: string, m: PlanMarker, l
   ctx.strokeRect(0.5, 0.5, out.width - 1, out.height - 1);
   return out.toDataURL('image/jpeg', 0.85);
 }
+
+/** erste Seite einer PDF-Datei als JPEG (z.B. Terminplan als Bild im Protokoll) */
+export async function pdfPageToJpeg(pdf: Blob, width = 2200, quality = 0.88): Promise<Blob> {
+  const m = await pdfjs();
+  const doc = await m.getDocument({ data: new Uint8Array(await pdf.arrayBuffer()) }).promise;
+  try {
+    const page = await doc.getPage(1);
+    const vp0 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: width / vp0.width });
+    const c = document.createElement('canvas');
+    c.width = Math.round(vp.width);
+    c.height = Math.round(vp.height);
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    return await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('Bild konnte nicht erstellt werden'))), 'image/jpeg', quality));
+  } finally {
+    await doc.destroy();
+  }
+}

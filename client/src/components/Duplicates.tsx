@@ -1,5 +1,5 @@
 // Doppelt angelegte Firmen finden und zusammenführen (Kontakte, Verweise in Protokollpunkten/Terminplänen werden umgehängt)
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { ldb, saveMany } from '../db';
 import { useGlobal } from '../data';
 import { Modal } from './ui';
@@ -118,7 +118,7 @@ export function DuplicatesDialog({ onClose }: { onClose: () => void }) {
             <table className="list compact">
               <tbody>
                 {groups.map((g, i) => (
-                  <>
+                  <Fragment key={'g' + i}>
                     <tr key={'h' + i} className="imp-co">
                       <td colSpan={5}>
                         <label className="check" style={{ margin: 0 }}>
@@ -139,7 +139,7 @@ export function DuplicatesDialog({ onClose }: { onClose: () => void }) {
                         <td className="small muted">{nContacts(c.id)} Pers.</td>
                       </tr>
                     ))}
-                  </>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

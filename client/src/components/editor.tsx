@@ -164,7 +164,114 @@ function Toolbar({ editor }: { editor: Editor }) {
       <span className="sep" />
       <B title="Link" label="🔗" on={st.link} cmd={link} />
       <B title="Formatierung entfernen" label={<span style={{ textDecoration: 'line-through' }}>T</span>} cmd={() => c().unsetAllMarks().clearNodes().run()} />
+      <span className="sep" />
+      <DictateButton editor={editor} />
     </div>
+  );
+}
+
+/** gesprochene Satzzeichen/Befehle umsetzen */
+function spoken(t: string) {
+  return t
+    .replace(/\s*\b(punkt)\b/gi, '.')
+    .replace(/\s*\b(komma|beistrich)\b/gi, ',')
+    .replace(/\s*\b(fragezeichen)\b/gi, '?')
+    .replace(/\s*\b(ausrufezeichen|rufzeichen)\b/gi, '!')
+    .replace(/\s*\b(doppelpunkt)\b/gi, ':')
+    .replace(/\s*\b(strichpunkt|semikolon)\b/gi, ';')
+    .replace(/\s*\b(bindestrich|gedankenstrich)\b\s*/gi, ' – ')
+    .replace(/\s*\b(neue zeile|neuer absatz|absatz)\b\s*/gi, '\n');
+}
+
+/** Diktieren: Sprache wird direkt als Text eingefügt (Spracherkennung des Browsers) */
+function DictateButton({ editor }: { editor: Editor }) {
+  const SR = typeof window !== 'undefined' ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null;
+  const [on, setOn] = useState(false);
+  const [interim, setInterim] = useState('');
+  const rec = useRef<any>(null);
+  const want = useRef(false);
+  useEffect(() => () => {
+    want.current = false;
+    rec.current?.stop();
+  }, []);
+  if (!SR)
+    return (
+      <button type="button" disabled title="Diktieren wird von diesem Browser nicht unterstützt – bitte Chrome, Edge oder Safari verwenden (am iPad alternativ das Mikrofon der Bildschirmtastatur)">
+        🎤
+      </button>
+    );
+  const insert = (raw: string) => {
+    let t = spoken(raw).replace(/\s+([.,?!:;])/g, '$1');
+    const before = editor.state.doc.textBetween(Math.max(0, editor.state.selection.from - 2), editor.state.selection.from, '\n', '\n');
+    const startOfSentence = !before.trim() || /[.?!:\n]\s*$/.test(before);
+    t = t.trim();
+    if (!t) return;
+    if (startOfSentence) t = t.charAt(0).toUpperCase() + t.slice(1);
+    const needSpace = before && !/\s$/.test(before) && !/^[.,?!:;]/.test(t);
+    const parts = ((needSpace ? ' ' : '') + t + ' ').split('\n');
+    let ch = editor.chain().focus();
+    parts.forEach((p, i) => {
+      if (i > 0) ch = ch.splitBlock();
+      if (p) ch = ch.insertContent(i > 0 ? p.replace(/^\s+/, '').replace(/^./, (x) => x.toUpperCase()) : p);
+    });
+    ch.run();
+  };
+  const start = () => {
+    const r = new SR();
+    r.lang = 'de-AT';
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (e: any) => {
+      let fin = '',
+        inter = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) fin += t;
+        else inter += t;
+      }
+      if (fin) insert(fin);
+      setInterim(inter);
+    };
+    r.onerror = (e: any) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        want.current = false;
+        alert('Das Mikrofon ist für diese Seite nicht freigegeben. Bitte in den Browser-Einstellungen erlauben (Schloss-Symbol neben der Adresse).');
+      }
+    };
+    r.onend = () => {
+      setInterim('');
+      if (want.current) {
+        try {
+          r.start(); // Chrome beendet nach Sprechpausen – weiter zuhören
+        } catch {
+          setOn(false);
+        }
+      } else setOn(false);
+    };
+    rec.current = r;
+    want.current = true;
+    r.start();
+    setOn(true);
+    editor.commands.focus();
+  };
+  const stop = () => {
+    want.current = false;
+    rec.current?.stop();
+    setOn(false);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={on ? 'on dictating' : ''}
+        title={on ? 'Diktat beenden' : 'Diktieren – Gesprochenes wird als Text eingefügt („Punkt“, „Komma“, „neue Zeile“ werden umgesetzt)'}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => (on ? stop() : start())}
+      >
+        {on ? '⏹' : '🎤'}
+      </button>
+      {on && <span className="dict-live">{interim ? interim : 'Ich höre zu …'}</span>}
+    </>
   );
 }
 
