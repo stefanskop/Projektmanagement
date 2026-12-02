@@ -100,7 +100,7 @@ const AI_INFO: Record<AiProv, { presets: [string, string][]; console: string; pr
       ['gemini-2.5-flash', 'Gemini 2.5 Flash – schneller, günstiger'],
     ],
     console: 'aistudio.google.com → API-Schlüssel abrufen',
-    placeholder: 'AIza…',
+    placeholder: 'AIza… oder AQ.…',
     privacy: (
       <>
         Übermittlung an Google (USA). <b>Achtung:</b> beim kostenlosen Kontingent darf Google die Daten zur Verbesserung verwenden – für Protokolle nur mit aktivierter Abrechnung (Paid Tier) nutzen.{' '}
