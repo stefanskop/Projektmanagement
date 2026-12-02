@@ -14,11 +14,13 @@ import { backupRoutes } from './backup';
 import { lookupRoutes } from './lookup';
 import { projectBackupRoutes } from './projectbackup';
 import { aiRoutes } from './ai';
+import { ksvRoutes, scheduleKsv } from './ksv';
 
 
 ensureAdmin();
 ensureSettings();
 scheduleBackups();
+scheduleKsv();
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'warn' }, bodyLimit: 10 * 1024 * 1024, trustProxy: true });
 
@@ -33,6 +35,7 @@ backupRoutes(app);
 lookupRoutes(app);
 projectBackupRoutes(app);
 aiRoutes(app);
+ksvRoutes(app);
 
 // Web-App ausliefern
 const here = path.dirname(fileURLToPath(import.meta.url));

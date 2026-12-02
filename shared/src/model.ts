@@ -136,6 +136,8 @@ export interface Company extends BaseRecord {
   legalStatus?: string; // Firmenbuch-Stand (Rechtsträger)
   insolvency?: string; // Insolvenzbefund
   insolvencyInfo?: { gericht?: string; az?: string; einordnung?: string; quelle?: string; edikt?: string; datum?: string } | null;
+  /** KSV1870-Fälle (Insolvenznummern), die bereits geprüft wurden – übernommen oder „andere Firma“ */
+  ksvChecked?: string[];
   gisa?: CompanyGisa[];
   connections?: { name: string; art?: string; link?: string }[];
   eviUrl?: string;

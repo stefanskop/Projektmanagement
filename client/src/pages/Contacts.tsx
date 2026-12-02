@@ -9,6 +9,7 @@ import { contactName, tradesOf, type Company, type Contact, type CompanyTrade } 
 import { ContactImportDialog } from '../components/ContactImport';
 import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
+import { KsvBanner, KsvDialog } from '../components/Ksv';
 
 export function ContactsPage() {
   const { companies, contacts } = useGlobal();
@@ -22,6 +23,7 @@ export function ContactsPage() {
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [imp, setImp] = useState(false);
   const [quick, setQuick] = useState(false);
+  const [ksv, setKsv] = useState(false);
   const [trades, setTrades] = useState(false);
   const [sync, setSync] = useState(false);
   const [dups, setDups] = useState(false);
@@ -94,6 +96,9 @@ export function ContactsPage() {
         <button className="btn" onClick={() => setSync(true)} title="UID-Nummern (VIES) und Homepages aller Firmen abgleichen">
           <i className="fa-solid fa-rotate" /> Firmendaten abgleichen
         </button>
+        <button className="btn" onClick={() => setKsv(true)} title="Insolvenzliste des KSV1870 mit der Firmenkartei abgleichen">
+          <i className="fa-solid fa-scale-balanced" /> Insolvenz-Check
+        </button>
         <button className="btn" onClick={() => setTrades(true)}>
           <i className="fa-solid fa-list-check" /> Gewerkeliste
         </button>
@@ -123,6 +128,8 @@ export function ContactsPage() {
           + Kontakt
         </button>
       </div>
+      <KsvBanner companies={companies} />
+      {ksv && <KsvDialog companies={companies} onClose={() => setKsv(false)} />}
       <div className="fk-bar">
         <span className="search-in">
           <i className="fa-solid fa-magnifying-glass" />
