@@ -65,6 +65,59 @@ function usePref<T>(key: string, init: T): [T, (v: T) => void] {
 
 const dueText = (iso?: string | null) => (iso ? `KW ${isoWeek(iso)} | ${fmtDate(iso).slice(0, 6)}${iso.slice(2, 4)}` : '');
 
+// ---- Spaltenbreiten frei ziehbar (wie im Terminplan), je Gerät gespeichert ----
+const COL_DEF = { w1: 220, w2: 290, w3: 330 } as const;
+type ColKey = keyof typeof COL_DEF;
+function colWidths(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(COL_DEF) as ColKey[]) {
+    let v: number | null = null;
+    try {
+      v = Number(localStorage.getItem('pw.ws.' + k)) || null;
+    } catch {
+      /* ohne Speicher */
+    }
+    if (v) out['--' + k] = v + 'px';
+  }
+  return out;
+}
+function ColResize({ k }: { k: ColKey }) {
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const col = e.currentTarget.parentElement!;
+    const ws = col.closest('.ws') as HTMLElement;
+    const x0 = e.clientX;
+    const w0 = col.getBoundingClientRect().width;
+    let w = w0;
+    document.body.classList.add('col-resizing');
+    const mv = (ev: PointerEvent) => {
+      w = Math.round(Math.max(150, Math.min(window.innerWidth * 0.6, w0 + ev.clientX - x0)));
+      ws.style.setProperty('--' + k, w + 'px');
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('col-resizing');
+      try {
+        localStorage.setItem('pw.ws.' + k, String(w));
+      } catch {
+        /* ohne Speicher */
+      }
+    };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  };
+  const reset = (e: React.MouseEvent<HTMLDivElement>) => {
+    (e.currentTarget.closest('.ws') as HTMLElement).style.removeProperty('--' + k);
+    try {
+      localStorage.removeItem('pw.ws.' + k);
+    } catch {
+      /* ohne Speicher */
+    }
+  };
+  return <div className="ws-rs" onPointerDown={down} onDoubleClick={reset} title="Breite ziehen · Doppelklick = Standardbreite" />;
+}
+
 export function Workspace() {
   const { pid } = useParams();
   const [sp, setSp] = useSearchParams();
@@ -205,9 +258,10 @@ export function Workspace() {
         )}
       </div>
 
-      <div className={wsClass}>
+      <div className={wsClass} style={colWidths() as React.CSSProperties}>
         {/* Spalte 1: Protokollarten */}
         <div className="ws-col col-types">
+          <ColResize k="w1" />
           <div className="col-h">Protokollarten</div>
           <div className="col-body">
             <button className={'type-row' + (!typeKey ? ' on' : '')} onClick={() => select({ art: null, p: null, i: null })}>
@@ -228,6 +282,7 @@ export function Workspace() {
 
         {/* Spalte 2: Protokolle */}
         <div className="ws-col col-protocols">
+          <ColResize k="w2" />
           <div className="col-h">
             <select className="compact-only" value={typeKey} onChange={(e) => select({ art: e.target.value || null, p: null, i: null })}>
               <option value="">Alle Protokollarten</option>
@@ -411,6 +466,7 @@ function ItemsColumn({
   const fileCount = (it: Item) => d.entries.filter((e) => e.itemId === it.id && !e.deleted).reduce((n, e) => n + e.fileIds.length, 0);
   return (
     <div className="ws-col col-items">
+      <ColResize k="w3" />
       <div className="col-h">
         <select className="compact-only" value={protocol?.id || ''} onChange={(e) => onProtocol(e.target.value)}>
           {protocols.map((p) => (
