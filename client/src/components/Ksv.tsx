@@ -1,5 +1,5 @@
 // KSV1870-Insolvenzliste mit der Firmenkartei abgleichen.
-// Die NAS liest die öffentliche Liste alle 12 Stunden ein; hier werden Treffer angezeigt und auf Wunsch bei der Firma vermerkt.
+// Die NAS liest die öffentliche Liste einmal im Monat ein; hier werden Treffer angezeigt und auf Wunsch bei der Firma vermerkt.
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { saveMany } from '../db';
@@ -171,7 +171,7 @@ export function KsvDialog({ companies, onClose }: { companies: Company[]; onClos
         <a href="https://www.ksv.at/presse/insolvenzfaelle" target="_blank" rel="noreferrer">
           KSV1870
         </a>{' '}
-        mit allen {companies.length} Firmen der Kartei (gleicher Firmenname und gleiche PLZ). Die NAS aktualisiert die Liste automatisch alle 12 Stunden und sammelt die Fälle der letzten 12 Monate.
+        mit allen {companies.length} Firmen der Kartei (gleicher Firmenname und gleiche PLZ). Die NAS aktualisiert die Liste automatisch einmal im Monat und sammelt die Fälle der letzten 12 Monate; bei Bedarf jederzeit über „Liste jetzt aktualisieren“.
         {ksv && (
           <>
             {' '}

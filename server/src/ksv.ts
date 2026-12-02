@@ -1,5 +1,5 @@
 // Insolvenzliste des KSV1870 (https://www.ksv.at/presse/insolvenzfaelle)
-// Die NAS liest die öffentliche Liste regelmäßig ein (alle 12 Stunden, nur neue Seiten) und speichert sie ein Jahr lang.
+// Die NAS liest die öffentliche Liste einmal im Monat ein (nur neue Seiten) und speichert sie ein Jahr lang.
 // Der Abgleich mit der Firmenkartei passiert in der App (Firmen & Kontakte).
 import type { FastifyInstance } from 'fastify';
 import { authenticate } from './auth';
@@ -97,7 +97,7 @@ export function refreshKsv(): Promise<{ added: number }> {
     const newest = s.entries.reduce((m, e) => (e.date > m ? e.date : m), '');
     const found: KsvEntry[] = [];
     try {
-      for (let page = 0; page < 40; page++) {
+      for (let page = 0; page < 60; page++) {
         const list = parseKsvList(await fetchText(page ? `${LIST}?page=${page}` : LIST));
         if (!list.length) break;
         const fresh = list.filter((e) => !known.has(e.url));
@@ -180,9 +180,14 @@ export function ksvRoutes(app: FastifyInstance) {
   });
 }
 
-/** beim Start nach 1 Minute, danach alle 12 Stunden */
+/** einmal im Monat: täglich nachsehen, ob der letzte Abruf älter als 30 Tage ist (auch nach Neustart der NAS) */
+export const KSV_INTERVAL_DAYS = 30;
 export function scheduleKsv() {
-  const run = () => refreshKsv().catch(() => {});
+  const run = () => {
+    const s = store();
+    const last = s.updatedAt ? new Date(s.updatedAt).getTime() : 0;
+    if (Date.now() - last >= KSV_INTERVAL_DAYS * 86400_000) refreshKsv().catch(() => {});
+  };
   setTimeout(run, 60_000).unref?.();
-  setInterval(run, 12 * 3600_000).unref?.();
+  setInterval(run, 24 * 3600_000).unref?.();
 }
