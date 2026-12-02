@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { save, ldb } from '../db';
 import { useSettings, addFile, useFileUrl } from '../data';
@@ -59,12 +59,109 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
 
 const setS = (patch: Partial<Settings>) => save<Settings>('settings', 'settings', patch);
 
+type AiProv = 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'custom';
+const AI_INFO: Record<AiProv, { presets: [string, string][]; console: string; privacy: ReactNode; placeholder: string }> = {
+  anthropic: {
+    presets: [
+      ['claude-opus-5-5', 'Claude Opus 5.5 – beste Qualität'],
+      ['claude-sonnet-5-5', 'Claude Sonnet 5.5 – schneller, günstiger'],
+      ['claude-haiku-5-5', 'Claude Haiku 5.5 – am schnellsten, am günstigsten'],
+    ],
+    console: 'console.anthropic.com → API Keys',
+    placeholder: 'sk-ant-…',
+    privacy: (
+      <>
+        Übermittlung an Anthropic (USA). API-Daten werden nach den kommerziellen Bedingungen nicht zum Training verwendet.{' '}
+        <a href="https://www.anthropic.com/legal/commercial-terms" target="_blank" rel="noreferrer">
+          Bedingungen
+        </a>
+      </>
+    ),
+  },
+  openai: {
+    presets: [
+      ['gpt-5', 'GPT-5'],
+      ['gpt-5-mini', 'GPT-5 mini – günstiger'],
+    ],
+    console: 'platform.openai.com → API keys (eigenes API-Konto, nicht das ChatGPT-Abo)',
+    placeholder: 'sk-…',
+    privacy: (
+      <>
+        Übermittlung an OpenAI (USA). API-Daten werden laut OpenAI standardmäßig nicht zum Training verwendet.{' '}
+        <a href="https://openai.com/policies/business-terms" target="_blank" rel="noreferrer">
+          Bedingungen
+        </a>
+      </>
+    ),
+  },
+  gemini: {
+    presets: [
+      ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
+      ['gemini-2.5-flash', 'Gemini 2.5 Flash – schneller, günstiger'],
+    ],
+    console: 'aistudio.google.com → API-Schlüssel abrufen',
+    placeholder: 'AIza…',
+    privacy: (
+      <>
+        Übermittlung an Google (USA). <b>Achtung:</b> beim kostenlosen Kontingent darf Google die Daten zur Verbesserung verwenden – für Protokolle nur mit aktivierter Abrechnung (Paid Tier) nutzen.{' '}
+        <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+          Bedingungen
+        </a>
+      </>
+    ),
+  },
+  mistral: {
+    presets: [
+      ['mistral-large-latest', 'Mistral Large'],
+      ['mistral-medium-latest', 'Mistral Medium'],
+      ['mistral-small-latest', 'Mistral Small – günstiger'],
+    ],
+    console: 'console.mistral.ai → API Keys',
+    placeholder: 'Schlüssel',
+    privacy: (
+      <>
+        Übermittlung an Mistral AI (Frankreich, Verarbeitung in der EU) – datenschutzrechtlich die einfachste Variante unter den Cloud-Anbietern.{' '}
+        <a href="https://mistral.ai/terms" target="_blank" rel="noreferrer">
+          Bedingungen
+        </a>
+      </>
+    ),
+  },
+  custom: {
+    presets: [],
+    console: 'z.B. Ollama oder LM Studio im eigenen Netzwerk – Adresse der OpenAI-kompatiblen Schnittstelle (…/v1)',
+    placeholder: 'optional',
+    privacy: <>Die Texte bleiben bei einem Server im eigenen Netzwerk im Haus. Qualität hängt stark vom Modell und der Hardware ab.</>,
+  },
+};
+
 function AiTab() {
-  const [c, setC] = useState<{ enabled: boolean; configured: boolean; keyHint: string; model: string; effort: string; activatedAt?: string; activatedBy?: string } | null>(null);
+  type Cfg = {
+    enabled: boolean;
+    provider: AiProv;
+    providers: { id: AiProv; name: string; keyHint: string; configured: boolean; hint: string }[];
+    models: Partial<Record<AiProv, string>>;
+    baseUrl: string;
+    effort: string;
+    activatedAt?: string;
+    activatedBy?: string;
+  };
+  const [c, setC] = useState<Cfg | null>(null);
   const [key, setKey] = useState('');
+  const [url, setUrl] = useState('');
+  const [model, setModel] = useState('');
+  const [list, setList] = useState<string[]>([]);
   const [msg, setMsg] = useState('');
   const [test, setTest] = useState('');
-  const load = () => api('/api/admin/ai').then(setC).catch((e) => setMsg(e.message));
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    api('/api/admin/ai')
+      .then((r: Cfg) => {
+        setC(r);
+        setUrl(r.baseUrl || '');
+        setModel(r.models[r.provider] || '');
+      })
+      .catch((e) => setMsg(e.message));
   useEffect(() => {
     load();
   }, []);
@@ -75,59 +172,132 @@ function AiTab() {
       await load();
       const { refreshAiStatus } = await import('../ai');
       refreshAiStatus();
+      return true;
     } catch (e: any) {
       setMsg(e.message);
+      return false;
     }
   };
   if (!c) return msg ? <div className="notice">{msg}</div> : null;
+  const P = c.providers.find((p) => p.id === c.provider)!;
+  const info = AI_INFO[c.provider];
+  const configured = P.configured;
+  const choose = async (p: AiProv) => {
+    if (p === c.provider) return;
+    if (c.enabled && !c.providers.find((x) => x.id === p)?.configured && !confirm('Für diesen Anbieter ist noch kein Schlüssel gespeichert – die KI ist bis zum Eintragen deaktiviert. Fortfahren?')) return;
+    setList([]);
+    setTest('');
+    await post({ provider: p, ...(!c.models[p] && AI_INFO[p].presets.length ? { model: AI_INFO[p].presets[0][0] } : {}) });
+  };
+  const loadModels = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await api('/api/admin/ai/models');
+      setList(r.models || []);
+      if (!r.models?.length) setMsg('Der Anbieter hat keine Modelle gemeldet.');
+    } catch (e: any) {
+      setMsg(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const opts = [...info.presets, ...list.filter((m) => !info.presets.some(([id]) => id === m)).map((m) => [m, m] as [string, string])];
   return (
     <div className="card">
       <h3 style={{ marginTop: 0 }}>
         <i className="fa-solid fa-wand-magic-sparkles" /> KI im Programm {c.enabled ? 'aktiviert' : 'aktivieren'}
       </h3>
       <p className="small">
-        Die KI (Claude von Anthropic) hilft beim Schreiben der Protokolle: Stichworte oder Diktate <b>ausformulieren</b>, <b>Rechtschreibung korrigieren</b>, <b>kürzen</b> und einen{' '}
-        <b>Kurztext vorschlagen</b> (✨-Knopf im Eintrag bzw. neben dem Kurztext). Nach dem Aktivieren steht das allen Benutzern in allen Projekten zur Verfügung.
+        Die KI hilft beim Schreiben der Protokolle: Stichworte oder Diktate <b>ausformulieren</b>, <b>Rechtschreibung korrigieren</b>, <b>kürzen</b> und einen <b>Kurztext vorschlagen</b> (✨-Knopf im
+        Eintrag bzw. neben dem Kurztext). Nach dem Aktivieren steht das allen Benutzern in allen Projekten zur Verfügung. Übertragen wird nur der Text, für den die KI ausdrücklich aufgerufen wird – über
+        eine verschlüsselte Verbindung direkt von Ihrer NAS zum gewählten Anbieter.
       </p>
-      <p className="small">
-        <b>Datenschutz:</b> Übertragen wird nur der Text, für den die KI ausdrücklich aufgerufen wird – über eine verschlüsselte Verbindung von Ihrer NAS an Anthropic. Nach den kommerziellen
-        Bedingungen von Anthropic werden über die API übermittelte Daten nicht zum Training der Modelle verwendet. Personenbezogene Angaben in Protokolltexten werden dabei an Anthropic (USA)
-        übermittelt – bitte in Ihrer Datenschutzinformation berücksichtigen. Details:{' '}
-        <a href="https://www.anthropic.com/legal/commercial-terms" target="_blank" rel="noreferrer">
-          Anthropic-Nutzungsbedingungen
-        </a>{' '}
-        ·{' '}
-        <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noreferrer">
-          Datenschutz
-        </a>
-        .
+      <label className="f">
+        Anbieter
+        <div className="kc-seg ai-prov" style={{ flexWrap: 'wrap' }}>
+          {c.providers.map((p) => (
+            <button key={p.id} className={p.id === c.provider ? 'on' : ''} onClick={() => choose(p.id)}>
+              {p.name}
+              {p.configured && <i className="fa-solid fa-key" style={{ marginLeft: 6, opacity: 0.6 }} title="Schlüssel gespeichert" />}
+            </button>
+          ))}
+        </div>
+      </label>
+      <p className="small" style={{ background: '#f8fafc', padding: '6px 10px', borderRadius: 6 }}>
+        <b>Datenschutz:</b> {info.privacy}. Personenbezogene Angaben in Protokolltexten bitte in Ihrer Datenschutzinformation berücksichtigen.
       </p>
       <div className="grid2">
-        <label className="f">
-          API-Schlüssel {c.configured && <span className="badge green">gespeichert {c.keyHint}</span>}
-          <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
-            <input type="password" autoComplete="off" value={key} placeholder={c.configured ? 'neuen Schlüssel eintragen, um ihn zu ersetzen' : 'sk-ant-…'} onChange={(e) => setKey(e.target.value)} />
-            <button className="btn" style={{ flex: 'none' }} disabled={!key.trim()} onClick={() => post({ apiKey: key }).then(() => setKey(''))}>
-              Speichern
-            </button>
-          </span>
-          <span className="small muted">
-            Erstellen unter console.anthropic.com → API Keys. Der Schlüssel wird nur auf Ihrer NAS gespeichert und nie an die Geräte übertragen. Abrechnung nach Verbrauch über Ihr Anthropic-Konto.
-          </span>
-        </label>
+        <div>
+          {c.provider === 'custom' && (
+            <label className="f">
+              Server-Adresse
+              <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+                <input value={url} placeholder="http://192.168.178.102:11434/v1" onChange={(e) => setUrl(e.target.value)} />
+                <button className="btn" style={{ flex: 'none' }} disabled={url === c.baseUrl} onClick={() => post({ baseUrl: url })}>
+                  Speichern
+                </button>
+              </span>
+            </label>
+          )}
+          <label className="f">
+            API-Schlüssel {P.hint && <span className="badge green">gespeichert {P.hint}</span>}
+            <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+              <input type="password" autoComplete="off" value={key} placeholder={P.hint ? 'neuen Schlüssel eintragen, um ihn zu ersetzen' : info.placeholder} onChange={(e) => setKey(e.target.value)} />
+              <button className="btn" style={{ flex: 'none' }} disabled={!key.trim()} onClick={() => post({ apiKey: key }).then((ok) => ok && setKey(''))}>
+                Speichern
+              </button>
+            </span>
+            <span className="small muted">
+              Erstellen unter {info.console}. Der Schlüssel wird nur auf Ihrer NAS gespeichert und nie an die Geräte übertragen. Abrechnung nach Verbrauch über Ihr Konto beim Anbieter.
+            </span>
+          </label>
+        </div>
         <label className="f">
           Modell
-          <select value={c.model} onChange={(e) => post({ model: e.target.value })}>
-            <option value="claude-opus-5-5">Claude Opus 5.5 – beste Qualität (Standard)</option>
-            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – schneller, günstiger</option>
-            <option value="claude-haiku-5-5">Claude Haiku 5.5 – am schnellsten, am günstigsten</option>
-          </select>
-          <span className="small muted">Gründlichkeit</span>
-          <select value={c.effort} onChange={(e) => post({ effort: e.target.value })}>
-            <option value="low">niedrig – schnelle Antworten (empfohlen für Texte)</option>
-            <option value="medium">mittel</option>
-            <option value="high">hoch</option>
-          </select>
+          <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+            {opts.length ? (
+              <select value={opts.some(([id]) => id === model) ? model : '__x'} onChange={(e) => e.target.value !== '__x' && (setModel(e.target.value), post({ model: e.target.value }))}>
+                {!opts.some(([id]) => id === model) && <option value="__x">{model || '– bitte wählen –'}</option>}
+                {opts.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input value={model} placeholder="Modellname, z.B. llama3.1" onChange={(e) => setModel(e.target.value)} onBlur={() => model !== (c.models[c.provider] || '') && post({ model })} />
+            )}
+            <button className="btn" style={{ flex: 'none' }} disabled={!configured || busy} onClick={loadModels} title="Verfügbare Modelle beim Anbieter abfragen">
+              {busy ? '…' : 'Modelle laden'}
+            </button>
+          </span>
+          {opts.length > 0 && (
+            <span className="small muted">
+              anderes Modell:{' '}
+              <input
+                style={{ width: 200, display: 'inline-block' }}
+                placeholder="Modellname eintippen"
+                onKeyDown={(e) => {
+                  const v = (e.target as HTMLInputElement).value.trim();
+                  if (e.key === 'Enter' && v) {
+                    setModel(v);
+                    post({ model: v });
+                  }
+                }}
+              />
+            </span>
+          )}
+          {c.provider === 'anthropic' && (
+            <>
+              <span className="small muted">Gründlichkeit</span>
+              <select value={c.effort} onChange={(e) => post({ effort: e.target.value })}>
+                <option value="low">niedrig – schnelle Antworten (empfohlen für Texte)</option>
+                <option value="medium">mittel</option>
+                <option value="high">hoch</option>
+              </select>
+            </>
+          )}
         </label>
       </div>
       {msg && <div className="notice">{msg}</div>}
@@ -137,11 +307,11 @@ function AiTab() {
             KI deaktivieren
           </button>
         ) : (
-          <button className="btn primary" style={{ flex: 'none' }} disabled={!c.configured} onClick={() => confirm('KI für alle Benutzer aktivieren?\n\nDamit bestätigen Sie die Nutzungs- und Datenschutzbedingungen von Anthropic.') && post({ enabled: true })}>
+          <button className="btn primary" style={{ flex: 'none' }} disabled={!configured} onClick={() => confirm(`KI für alle Benutzer aktivieren?\n\nAnbieter: ${P.name}\nDamit bestätigen Sie dessen Nutzungs- und Datenschutzbedingungen.`) && post({ enabled: true })}>
             KI im Programm aktivieren
           </button>
         )}
-        {c.configured && (
+        {configured && (
           <button
             className="btn"
             style={{ flex: 'none' }}
@@ -159,14 +329,14 @@ function AiTab() {
             Testen
           </button>
         )}
-        {c.configured && (
-          <button className="btn danger" style={{ flex: 'none' }} onClick={() => confirm('API-Schlüssel löschen? Die KI ist danach deaktiviert.') && post({ clearKey: true, enabled: false })}>
+        {P.hint && (
+          <button className="btn danger" style={{ flex: 'none' }} onClick={() => confirm(`API-Schlüssel für ${P.name} löschen?`) && post({ clearKey: true })}>
             Schlüssel löschen
           </button>
         )}
         {c.activatedAt && c.enabled && (
           <span className="small muted">
-            aktiviert am {new Date(c.activatedAt).toLocaleDateString('de-AT')} von {c.activatedBy}
+            aktiviert am {new Date(c.activatedAt).toLocaleDateString('de-AT')} von {c.activatedBy} · aktiv: {P.name}, {c.models[c.provider]}
           </span>
         )}
       </div>
