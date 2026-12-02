@@ -1,17 +1,19 @@
 // Reiter „01 Kontakte“: Firmen & Kontakte dem Projekt zuordnen (Schieberegler), Projektbeteiligtenliste exportieren
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { save } from '../db';
 import { useGlobal, useProjectData, useSettings } from '../data';
 import { rememberProject } from '../App';
 import { CompanyForm, ContactForm } from './Contacts';
-import { RatingBadge, companyWarnings } from '../components/CompanyDetail';
+import { RatingPicker, companyWarnings } from '../components/CompanyDetail';
+import { CompanySyncDialog } from '../components/CompanySync';
+import { DuplicatesDialog } from '../components/Duplicates';
 import { LazyInput } from '../components/ui';
 import { loadPdfMake, makePdfBlob, defaultLogo, imageDataUrl } from '../pdfgen';
 import { ContactImportDialog } from '../components/ContactImport';
 import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
-import { contactName, fmtDate, todayIso, type Company, type Contact, type Project } from '../../../shared/src/index';
+import { contactName, fmtDate, todayIso, tradesOf, type Company, type CompanyTrade, type Contact, type Project } from '../../../shared/src/index';
 
 const letterOf = (s: string) => {
   const c = s.trim().charAt(0).toUpperCase();
@@ -38,6 +40,10 @@ export function ProjectContactsPage() {
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [busy, setBusy] = useState('');
   const [imp, setImp] = useState(false);
+  const [tradeF, setTradeF] = useState('');
+  const [rateF, setRateF] = useState('');
+  const [syncDlg, setSyncDlg] = useState(false);
+  const [dupDlg, setDupDlg] = useState(false);
   const [quick, setQuick] = useState(false);
   const [tradeList, setTradeList] = useState(false);
   useEffect(() => {
@@ -60,10 +66,17 @@ export function ProjectContactsPage() {
   const matches = (co: Company | null) => {
     if (!q) return true;
     const cs = byCompany.get(co ? co.id : '_') || [];
-    return (co && `${co.name} ${co.trade || ''}`.toLowerCase().includes(ql)) || cs.some((c) => `${contactName(c)} ${c.email} ${c.function}`.toLowerCase().includes(ql));
+    return (co && `${co.name} ${co.trade || ''} ${co.extId || ''} ${co.city || ''} ${co.zip || ''} ${co.group || ''}`.toLowerCase().includes(ql)) || cs.some((c) => `${contactName(c)} ${c.email} ${c.function}`.toLowerCase().includes(ql));
   };
   const own = companies.find((c) => c.name.trim().toLowerCase() === settings.companyName.trim().toLowerCase());
-  const list = companies.filter((c) => c.id !== own?.id).filter((c) => (filter === 'projekt' ? inProject(c.id) : true)).filter(matches);
+  const hasTrade = (c: Company, t: string) => (c.trades?.length ? c.trades.map((x) => x.name) : tradesOf(c.trade)).some((x) => x.toLowerCase() === t);
+  const list = companies
+    .filter((c) => c.id !== own?.id)
+    .filter((c) => (filter === 'projekt' ? inProject(c.id) : true))
+    .filter((c) => !tradeF || hasTrade(c, tradeF))
+    .filter((c) => (rateF === 'gut' ? !!c.rating && c.rating <= 2 : rateF === 'schlecht' ? !!c.rating && c.rating >= 4 : rateF === 'ohne' ? !c.rating : true))
+    .filter(matches);
+  const tradeOptions = [...new Map(companies.flatMap((c) => (c.trades?.length ? c.trades : tradesOf(c.trade).map((name) => ({ name }) as CompanyTrade)).map((t) => [t.name.toLowerCase(), (t.nr ? t.nr + ' ' : '') + t.name] as [string, string]))).entries()].sort((a, b) => a[1].localeCompare(b[1], 'de', { numeric: true }));
   const groups = new Map<string, Company[]>();
   for (const c of list) {
     const l = letterOf(c.name);
@@ -196,14 +209,21 @@ export function ProjectContactsPage() {
           <Toggle on={on} onChange={(v) => toggleCompany(co, v)} title={on ? 'aus dem Projekt entfernen' : 'zum Projekt hinzufügen'} />
           <i className={'fa-solid ' + (isOpen ? 'fa-caret-down' : 'fa-caret-right') + ' kc-caret'} />
           <span className="kc-name">
-            {co.name} <span className="kc-cnt">{(byCompany.get(co.id) || []).length}</span> <RatingBadge rating={co.rating} />
+            {co.extId && <span className="kc-id">{co.extId}</span>}
+            {co.name} <span className="kc-cnt">{(byCompany.get(co.id) || []).length}</span>
             {companyWarnings(co).length > 0 && (
               <span className="badge red" title={companyWarnings(co).join('\n')}>
                 ⚠
               </span>
             )}
           </span>
-          <span className="kc-trade">{trades(co)}</span>
+          <span className="kc-trade">
+            {trades(co)}
+            {(co.zip || co.city) && <span className="kc-ort"> · {[co.zip, co.city].filter(Boolean).join(' ')}</span>}
+          </span>
+          <span className="kc-rate" onClick={(e) => e.stopPropagation()}>
+            <RatingPicker small value={co.rating} onChange={(v) => save<Company>('company', co.id, { rating: v, ratedAt: v ? new Date().toISOString() : null })} />
+          </span>
           <button className="btn small ghost" title="Firma bearbeiten" onClick={(e) => (e.stopPropagation(), setEditCompany(co))}>
             <i className="fa-solid fa-pen" />
           </button>
@@ -273,7 +293,16 @@ export function ProjectContactsPage() {
             <button className="btn primary" onClick={() => setQuick(true)} title="E-Mail-Signatur oder Visitenkarten-Text einfügen – Firma und Ansprechperson werden erkannt">
               <i className="fa-solid fa-wand-magic-sparkles" /> Schnell anlegen
             </button>
-            <button className="btn" onClick={() => setImp(true)} title="Kontaktliste (PDF, z.B. aus Baumaster), Outlook-Visitenkarten (.vcf) oder Outlook-CSV einlesen">
+            <button className="btn" onClick={() => setSyncDlg(true)} title="UID-Nummern (VIES) und Homepages der Firmen abgleichen">
+              <i className="fa-solid fa-rotate" /> Firmendaten abgleichen
+            </button>
+            <button className="btn" onClick={() => setDupDlg(true)} title="Doppelt angelegte Firmen zusammenführen">
+              <i className="fa-solid fa-code-merge" /> Dubletten
+            </button>
+            <Link className="btn" to="/kontakte" title="Alle Firmen als Tabelle (Firmenkartei) mit Excel-Export">
+              <i className="fa-solid fa-table-list" /> Firmenkartei
+            </Link>
+            <button className="btn" onClick={() => setImp(true)} title="Firmenliste (Excel), Kontaktliste (PDF, z.B. aus Baumaster), Outlook-Visitenkarten (.vcf) oder Outlook-CSV einlesen">
               <i className="fa-solid fa-file-import" /> Import
             </button>
             <button className="btn" onClick={() => setTradeList(true)} title="Liste aller Firmen eines Gewerks (z.B. alle Maler)">
@@ -303,8 +332,22 @@ export function ProjectContactsPage() {
         </div>
         <span className="search-in">
           <i className="fa-solid fa-magnifying-glass" />
-          <input placeholder="Suche nach Firma, Name, Gewerk, E-Mail …" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder="Suche nach Firma, Name, Gewerk, Ort, ID, E-Mail …" value={q} onChange={(e) => setQ(e.target.value)} />
         </span>
+        <select value={tradeF} onChange={(e) => setTradeF(e.target.value)} style={{ width: 'auto', maxWidth: 230 }}>
+          <option value="">Alle Gewerke</option>
+          {tradeOptions.map(([k, l]) => (
+            <option key={k} value={k}>
+              {l}
+            </option>
+          ))}
+        </select>
+        <select value={rateF} onChange={(e) => setRateF(e.target.value)} style={{ width: 'auto' }}>
+          <option value="">Alle Noten</option>
+          <option value="gut">Note 1–2</option>
+          <option value="schlecht">Note 4–5</option>
+          <option value="ohne">nicht bewertet</option>
+        </select>
         <button className="btn small" onClick={() => setOpen(Object.fromEntries(list.map((c) => [c.id, true])))}>
           alle aufklappen
         </button>
@@ -366,6 +409,8 @@ export function ProjectContactsPage() {
         />
       )}
       {imp && <ContactImportDialog project={project} onClose={() => setImp(false)} />}
+      {syncDlg && <CompanySyncDialog companies={list} onClose={() => setSyncDlg(false)} />}
+      {dupDlg && <DuplicatesDialog onClose={() => setDupDlg(false)} />}
       {quick && <QuickAddDialog project={project} onClose={() => setQuick(false)} />}
       {tradeList && <TradeListDialog project={project} onClose={() => setTradeList(false)} />}
     </>
