@@ -1,6 +1,6 @@
 // Mängelliste / Mängelrüge erzeugen
 import { ldb } from './db';
-import { loadPdfMake, imageDataUrl, defaultLogo } from './pdfgen';
+import { loadPdfMake, makePdfBlob, imageDataUrl, defaultLogo } from './pdfgen';
 import { planSnippet } from './planrender';
 import {
   buildDefectPdf,
@@ -75,8 +75,7 @@ export async function generateDefectPdf(opts: {
     filterInfo: opts.filterInfo,
     letter: opts.letter,
   });
-  const pdfMake = await loadPdfMake();
-  const blob: Blob = await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
+  const blob: Blob = await makePdfBlob(doc);
   const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_').slice(0, 60);
   return { blob, filename: `${safe(project.name)}_${safe(opts.title)}_${new Date().toISOString().slice(0, 10)}.pdf` };
 }

@@ -1,6 +1,6 @@
 // Kopfzeile + Reiterleiste im Stil der Kostenverfolgung
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useProjects, useProjectData } from '../data';
+import { useProjects, useProjectData, useLogoUrl } from '../data';
 import { useUser, SyncBadge } from '../App';
 
 type Tab = { key: string; to: string; label: string; icon: string; color: string; count?: number; external?: boolean };
@@ -9,6 +9,7 @@ export function Header() {
   const loc = useLocation();
   const nav = useNavigate();
   const user = useUser();
+  const logoUrl = useLogoUrl();
   const m = /^\/p\/([^/]+)(?:\/([^/]+))?/.exec(loc.pathname);
   const pid = m?.[1];
   const sub = m?.[2] || '';
@@ -39,7 +40,7 @@ export function Header() {
     <header className="hdr">
       <div className="hdr-top">
         <Link to="/" className="hdr-logo" title="Projekte">
-          <img src="/logo.png" alt="Skop Bauconsulting" />
+          <img src={logoUrl} alt="Logo" />
         </Link>
         {project ? (
           <div className="hdr-proj" onClick={() => nav('/')} title="Projekt wechseln">

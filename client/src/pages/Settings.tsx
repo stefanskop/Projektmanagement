@@ -16,6 +16,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
     ...(isAdmin
       ? [
           ['firma', 'Firma & Texte'],
+          ['design', 'Logo & Design'],
           ['arten', 'Protokollarten'],
           ['listen', 'Listen'],
           ['pdf', 'PDF-Layout'],
@@ -23,6 +24,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
           ['benutzer', 'Benutzer'],
           ['sicherheit', 'Sicherheit & Geräte'],
           ['sicherung', 'Sicherung'],
+          ['ki', 'KI-Einstellungen'],
         ]
       : []),
     ['konto', 'Mein Konto'],
@@ -41,6 +43,7 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
         ))}
       </div>
       {tab === 'firma' && <CompanyTab />}
+      {tab === 'design' && <DesignTab />}
       {tab === 'arten' && <TypesTab />}
       {tab === 'listen' && <ListsTab />}
       {tab === 'pdf' && <PdfTab />}
@@ -48,12 +51,218 @@ export function SettingsPage({ onLogout }: { onLogout: () => void }) {
       {tab === 'benutzer' && <UsersTab />}
       {tab === 'sicherheit' && <SecurityAdminTab />}
       {tab === 'sicherung' && <BackupTab />}
+      {tab === 'ki' && <AiTab />}
       {tab === 'konto' && <AccountTab onLogout={onLogout} />}
     </>
   );
 }
 
 const setS = (patch: Partial<Settings>) => save<Settings>('settings', 'settings', patch);
+
+function AiTab() {
+  const [c, setC] = useState<{ enabled: boolean; configured: boolean; keyHint: string; model: string; effort: string; activatedAt?: string; activatedBy?: string } | null>(null);
+  const [key, setKey] = useState('');
+  const [msg, setMsg] = useState('');
+  const [test, setTest] = useState('');
+  const load = () => api('/api/admin/ai').then(setC).catch((e) => setMsg(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+  const post = async (body: any) => {
+    setMsg('');
+    try {
+      await api('/api/admin/ai', { body });
+      await load();
+      const { refreshAiStatus } = await import('../ai');
+      refreshAiStatus();
+    } catch (e: any) {
+      setMsg(e.message);
+    }
+  };
+  if (!c) return msg ? <div className="notice">{msg}</div> : null;
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>
+        <i className="fa-solid fa-wand-magic-sparkles" /> KI im Programm {c.enabled ? 'aktiviert' : 'aktivieren'}
+      </h3>
+      <p className="small">
+        Die KI (Claude von Anthropic) hilft beim Schreiben der Protokolle: Stichworte oder Diktate <b>ausformulieren</b>, <b>Rechtschreibung korrigieren</b>, <b>kürzen</b> und einen{' '}
+        <b>Kurztext vorschlagen</b> (✨-Knopf im Eintrag bzw. neben dem Kurztext). Nach dem Aktivieren steht das allen Benutzern in allen Projekten zur Verfügung.
+      </p>
+      <p className="small">
+        <b>Datenschutz:</b> Übertragen wird nur der Text, für den die KI ausdrücklich aufgerufen wird – über eine verschlüsselte Verbindung von Ihrer NAS an Anthropic. Nach den kommerziellen
+        Bedingungen von Anthropic werden über die API übermittelte Daten nicht zum Training der Modelle verwendet. Personenbezogene Angaben in Protokolltexten werden dabei an Anthropic (USA)
+        übermittelt – bitte in Ihrer Datenschutzinformation berücksichtigen. Details:{' '}
+        <a href="https://www.anthropic.com/legal/commercial-terms" target="_blank" rel="noreferrer">
+          Anthropic-Nutzungsbedingungen
+        </a>{' '}
+        ·{' '}
+        <a href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noreferrer">
+          Datenschutz
+        </a>
+        .
+      </p>
+      <div className="grid2">
+        <label className="f">
+          API-Schlüssel {c.configured && <span className="badge green">gespeichert {c.keyHint}</span>}
+          <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+            <input type="password" autoComplete="off" value={key} placeholder={c.configured ? 'neuen Schlüssel eintragen, um ihn zu ersetzen' : 'sk-ant-…'} onChange={(e) => setKey(e.target.value)} />
+            <button className="btn" style={{ flex: 'none' }} disabled={!key.trim()} onClick={() => post({ apiKey: key }).then(() => setKey(''))}>
+              Speichern
+            </button>
+          </span>
+          <span className="small muted">
+            Erstellen unter console.anthropic.com → API Keys. Der Schlüssel wird nur auf Ihrer NAS gespeichert und nie an die Geräte übertragen. Abrechnung nach Verbrauch über Ihr Anthropic-Konto.
+          </span>
+        </label>
+        <label className="f">
+          Modell
+          <select value={c.model} onChange={(e) => post({ model: e.target.value })}>
+            <option value="claude-opus-5-5">Claude Opus 5.5 – beste Qualität (Standard)</option>
+            <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – schneller, günstiger</option>
+            <option value="claude-haiku-5-5">Claude Haiku 5.5 – am schnellsten, am günstigsten</option>
+          </select>
+          <span className="small muted">Gründlichkeit</span>
+          <select value={c.effort} onChange={(e) => post({ effort: e.target.value })}>
+            <option value="low">niedrig – schnelle Antworten (empfohlen für Texte)</option>
+            <option value="medium">mittel</option>
+            <option value="high">hoch</option>
+          </select>
+        </label>
+      </div>
+      {msg && <div className="notice">{msg}</div>}
+      <div className="row" style={{ gap: 8, alignItems: 'center', marginTop: 6 }}>
+        {c.enabled ? (
+          <button className="btn" style={{ flex: 'none' }} onClick={() => post({ enabled: false })}>
+            KI deaktivieren
+          </button>
+        ) : (
+          <button className="btn primary" style={{ flex: 'none' }} disabled={!c.configured} onClick={() => confirm('KI für alle Benutzer aktivieren?\n\nDamit bestätigen Sie die Nutzungs- und Datenschutzbedingungen von Anthropic.') && post({ enabled: true })}>
+            KI im Programm aktivieren
+          </button>
+        )}
+        {c.configured && (
+          <button
+            className="btn"
+            style={{ flex: 'none' }}
+            onClick={async () => {
+              setTest('Teste …');
+              try {
+                if (!c.enabled) return setTest('Zum Testen zuerst aktivieren.');
+                const { runAi } = await import('../ai');
+                setTest('✓ ' + (await runAi('formulieren', 'estrich og fertig, trocknung bis kw 3, maler danach, ÖBA prüft feuchte')));
+              } catch (e: any) {
+                setTest('✗ ' + (e.message || e));
+              }
+            }}
+          >
+            Testen
+          </button>
+        )}
+        {c.configured && (
+          <button className="btn danger" style={{ flex: 'none' }} onClick={() => confirm('API-Schlüssel löschen? Die KI ist danach deaktiviert.') && post({ clearKey: true, enabled: false })}>
+            Schlüssel löschen
+          </button>
+        )}
+        {c.activatedAt && c.enabled && (
+          <span className="small muted">
+            aktiviert am {new Date(c.activatedAt).toLocaleDateString('de-AT')} von {c.activatedBy}
+          </span>
+        )}
+      </div>
+      {test && <div className="card small" style={{ marginTop: 10, whiteSpace: 'pre-wrap', background: '#f8fafc' }}>{test}</div>}
+    </div>
+  );
+}
+
+function DesignTab() {
+  const s = useSettings();
+  const logo = useFileUrl(s.logoFileId);
+  const head = useFileUrl(s.headerBannerFileId);
+  const foot = useFileUrl(s.footerBannerFileId);
+  const [busy, setBusy] = useState(false);
+  const upload = async (f: File | undefined, key: 'logoFileId' | 'headerBannerFileId' | 'footerBannerFileId') => {
+    if (!f) return;
+    // Banner nicht verkleinern (Druckqualität), Logo wie bisher
+    setS({ [key]: await addFile(f, null, f.name, { keepOriginal: key !== 'logoFileId' }) } as any);
+  };
+  const testPdf = async () => {
+    setBusy(true);
+    const w = window.open('', '_blank');
+    try {
+      const { makePdfBlob, defaultLogo, imageDataUrl } = await import('../pdfgen');
+      const lg = s.logoFileId ? await imageDataUrl(s.logoFileId) : await defaultLogo();
+      const blob = await makePdfBlob({
+        pageSize: 'A4',
+        pageMargins: [40, 62, 40, 46],
+        defaultStyle: { font: 'Roboto', fontSize: 10 },
+        header: { columns: [{ text: [s.companyName, s.companyAddress].filter(Boolean).join(' - '), fontSize: 7.5, margin: [40, 34, 0, 0] }, lg ? { image: lg, fit: [120, 34], alignment: 'right', margin: [0, 18, 40, 0] } : ''] },
+        footer: (p: number, n: number) => ({ columns: [{ text: 'Testseite Kopf-/Fußbanner', fontSize: 7.5, color: '#6b6b6b' }, { text: `Seite ${p}/${n}`, alignment: 'right', fontSize: 8 }], margin: [40, 14, 40, 0] }),
+        content: [{ text: 'Testdokument', fontSize: 18, bold: true }, { text: 'So erscheinen Kopf- und Fußbanner in Protokollen, Mängellisten, Suchergebnissen und Listen.\n\n'.repeat(3) }],
+      });
+      const url = URL.createObjectURL(blob);
+      if (w) w.location.href = url;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const slot = (label: string, key: 'headerBannerFileId' | 'footerBannerFileId', url?: string) => (
+    <div className="banner-slot">
+      <div className="f-label">{label}</div>
+      {url ? <img src={url} alt={label} className="banner-prev" /> : <div className="banner-empty">kein {label}</div>}
+      <div className="row" style={{ gap: 8, marginTop: 6 }}>
+        <label className="btn small" style={{ flex: 'none' }}>
+          <i className="fa-solid fa-upload" /> {label} hochladen
+          <input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => (upload(e.target.files?.[0], key), (e.target.value = ''))} />
+        </label>
+        {s[key] && (
+          <button className="btn small" style={{ flex: 'none' }} onClick={() => setS({ [key]: null } as any)}>
+            Entfernen
+          </button>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <>
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Firmenlogo</h3>
+        <p className="small muted">Das Logo erscheint auf der Startseite, in der Kopfzeile des Programms und in allen PDF-Dokumenten (Protokolle, Terminpläne, Listen).</p>
+        <div className="row" style={{ alignItems: 'center' }}>
+          <img src={logo || '/logo.png'} style={{ maxWidth: 240, maxHeight: 80, flex: '0 0 auto', border: '1px solid var(--line)', borderRadius: 6, padding: 6, background: '#fff' }} alt="Logo" />
+          <label className="btn" style={{ flex: '0 0 auto' }}>
+            <i className="fa-solid fa-upload" /> Anderes Logo wählen
+            <input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => upload(e.target.files?.[0], 'logoFileId')} />
+          </label>
+          {s.logoFileId && (
+            <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setS({ logoFileId: null })}>
+              Standardlogo
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Kopf- und Fußbanner für PDF-Dokumente</h3>
+        <p className="small">
+          Der Kopfbanner wird oberhalb, der Fußbanner unterhalb des Inhalts jeder Seite eingefügt – in Protokollen, Mängellisten/Mängelrügen, Suchergebnissen, Gewerke- und Beteiligtenlisten.
+          <br />
+          <b>Empfohlene Bannergröße: 2003 × 400 Pixel</b> (auch kleiner oder schmäler möglich, z.B. 2003 × 200 px). PNG oder JPG.
+        </p>
+        <div className="grid2">
+          {slot('Kopfbanner', 'headerBannerFileId', head)}
+          {slot('Fußbanner', 'footerBannerFileId', foot)}
+        </div>
+        <label className="check" style={{ marginTop: 10 }}>
+          <input type="checkbox" checked={s.bannerReplacesHeader !== false} onChange={(e) => setS({ bannerReplacesHeader: e.target.checked })} /> Kopfbanner ersetzt die Standard-Kopfzeile (Firmenzeile und Logo) –
+          sinnvoll, wenn das Logo im Banner enthalten ist
+        </label>
+        <button className="btn" style={{ marginTop: 10 }} disabled={busy} onClick={testPdf}>
+          <i className="fa-regular fa-file-pdf" /> Test-PDF anzeigen
+        </button>
+      </div>
+    </>
+  );
+}
 
 function CompanyTab() {
   const s = useSettings();
@@ -78,18 +287,9 @@ function CompanyTab() {
           <LazyInput value={s.companyPhone} onSave={(v) => setS({ companyPhone: v })} />
         </label>
       </div>
-      <div className="row" style={{ alignItems: 'center', marginBottom: 12 }}>
-        <img src={logo || '/logo.png'} style={{ maxWidth: 240, flex: '0 0 auto' }} alt="Logo" />
-        <label className="btn" style={{ flex: '0 0 auto' }}>
-          Anderes Logo wählen
-          <input type="file" accept="image/png,image/jpeg" hidden onChange={async (e) => e.target.files?.[0] && setS({ logoFileId: await addFile(e.target.files[0], null) })} />
-        </label>
-        {s.logoFileId && (
-          <button className="btn" style={{ flex: '0 0 auto' }} onClick={() => setS({ logoFileId: null })}>
-            Standardlogo
-          </button>
-        )}
-      </div>
+      <p className="small muted">
+        <img src={logo || '/logo.png'} style={{ height: 28, verticalAlign: 'middle', marginRight: 8 }} alt="Logo" /> Logo, Kopf- und Fußbanner: Reiter „Logo &amp; Design“.
+      </p>
       <label className="f">
         Endtext (Vorgabe für alle Protokolle)
         <LazyTextarea value={s.endText} rows={4} onSave={(v) => setS({ endText: v })} />

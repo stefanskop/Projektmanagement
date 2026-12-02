@@ -1,6 +1,7 @@
 // Arbeitsansicht: Projekt → Protokollart → Protokoll → Punkt → Bearbeitung
 import { TaskLinkField, AttachScheduleDialog } from './Schedule';
 import { AudioRecordDialog } from '../components/AudioRecorder';
+import { useAiEnabled, runAi } from '../ai';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { save, remove, getRec } from '../db';
@@ -37,6 +38,7 @@ import {
   type ItemStatus,
   isOpenStatus,
   STATUS_LABEL,
+  richTextToPlain,
 } from '../../../shared/src/index';
 
 type D = ReturnType<typeof useProjectData>;
@@ -535,6 +537,7 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
   };
   const [schedDlg, setSchedDlg] = useState(false);
   const [audioDlg, setAudioDlg] = useState(false);
+  const aiOn = useAiEnabled();
   const attachments = entries.flatMap((e) => e.fileIds.map((fid) => ({ fid, entry: e, editable: !ro && e.protocolId === protocol.id })));
 
   return (
@@ -568,7 +571,33 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
 
       <label className="f kurztext">
         Kurztext
-        {ro ? <div className="ro-text">{item.title}</div> : <LazyInput value={item.title} placeholder="Titel des Punktes" onSave={(v) => setItem({ title: v })} />}
+        {ro ? (
+          <div className="ro-text">{item.title}</div>
+        ) : (
+          <span className="row" style={{ flexWrap: 'nowrap', gap: 6, alignItems: 'center' }}>
+            <LazyInput value={item.title} placeholder="Titel des Punktes" onSave={(v) => setItem({ title: v })} />
+            {aiOn && (
+              <button
+                type="button"
+                className="btn small"
+                style={{ flex: 'none', minWidth: 0 }}
+                title="KI: Kurztext aus den Einträgen vorschlagen"
+                onClick={async () => {
+                  const txt = entries.map((e) => richTextToPlain(e.text)).join('\n').trim();
+                  if (!txt) return alert('Zuerst einen Eintrag schreiben – daraus wird der Kurztext vorgeschlagen.');
+                  try {
+                    const t = (await runAi('kurztext', txt)).split('\n')[0].replace(/^[„"']|[“"']$/g, '').trim();
+                    if (t && (!item.title || confirm(`Kurztext ersetzen?\n\nbisher: ${item.title}\nneu: ${t}`))) setItem({ title: t });
+                  } catch (e: any) {
+                    alert(e.message || String(e));
+                  }
+                }}
+              >
+                ✨
+              </button>
+            )}
+          </span>
+        )}
       </label>
 
       <div className="f-label">Langtext</div>

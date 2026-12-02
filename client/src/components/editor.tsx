@@ -6,6 +6,7 @@ import { TextStyle, Color } from '@tiptap/extension-text-style';
 import Highlight from '@tiptap/extension-highlight';
 import TextAlign from '@tiptap/extension-text-align';
 import type { RichText } from '../../../shared/src/index';
+import { useAiEnabled, runAi, type AiTask } from '../ai';
 
 const extensions = [
   StarterKit.configure({
@@ -166,7 +167,81 @@ function Toolbar({ editor }: { editor: Editor }) {
       <B title="Formatierung entfernen" label={<span style={{ textDecoration: 'line-through' }}>T</span>} cmd={() => c().unsetAllMarks().clearNodes().run()} />
       <span className="sep" />
       <DictateButton editor={editor} />
+      <AiButton editor={editor} />
     </div>
+  );
+}
+
+const AI_ITEMS: [AiTask, string][] = [
+  ['formulieren', 'Ausformulieren (Stichworte/Diktat → Protokolltext)'],
+  ['korrektur', 'Rechtschreibung & Grammatik korrigieren'],
+  ['kuerzen', 'Kürzen'],
+];
+
+/** ✨ KI: markierten Text (oder den ganzen Eintrag) ausformulieren, korrigieren, kürzen */
+function AiButton({ editor }: { editor: Editor }) {
+  const enabled = useAiEnabled();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: Event) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener('pointerdown', h, true);
+    return () => document.removeEventListener('pointerdown', h, true);
+  }, [open]);
+  if (!enabled) return null;
+  const run = async (task: AiTask) => {
+    setOpen(false);
+    const { from, to, empty } = editor.state.selection;
+    const whole = empty;
+    const text = whole ? editor.getText({ blockSeparator: '\n' }) : editor.state.doc.textBetween(from, to, '\n', '\n');
+    if (!text.trim()) return alert('Bitte zuerst Text eingeben (oder diktieren) bzw. einen Abschnitt markieren.');
+    setBusy(true);
+    try {
+      const out = await runAi(task, text);
+      // Ergebnis als Absätze; Zeilen mit „- “ werden zur Aufzählung
+      const lines = out.split(/\n/);
+      const content: any[] = [];
+      let list: any = null;
+      for (const l of lines) {
+        const m = /^\s*[-–•*]\s+(.*)$/.exec(l);
+        if (m) {
+          if (!list) content.push((list = { type: 'bulletList', content: [] }));
+          list.content.push({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: m[1] }] }] });
+        } else {
+          list = null;
+          content.push(l.trim() ? { type: 'paragraph', content: [{ type: 'text', text: l }] } : { type: 'paragraph' });
+        }
+      }
+      while (content.length && content[content.length - 1].type === 'paragraph' && !content[content.length - 1].content) content.pop();
+      const ch = editor.chain().focus();
+      if (whole) ch.setContent({ type: 'doc', content }, { emitUpdate: true }).run();
+      else ch.insertContentAt({ from, to }, content).run();
+    } catch (e: any) {
+      alert(e.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="drop" ref={ref}>
+      <button type="button" title="KI: ausformulieren, korrigieren, kürzen (markierter Text oder ganzer Eintrag) – rückgängig mit ↶" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
+        {busy ? '⏳' : '✨'}
+      </button>
+      {open && (
+        <div className="ai-menu">
+          {AI_ITEMS.map(([k, l]) => (
+            <button key={k} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => run(k)}>
+              {l}
+            </button>
+          ))}
+          <div className="small muted" style={{ padding: '4px 8px' }}>
+            {editor.state.selection.empty ? 'gilt für den ganzen Eintrag' : 'gilt für den markierten Text'}
+          </div>
+        </div>
+      )}
+    </span>
   );
 }
 

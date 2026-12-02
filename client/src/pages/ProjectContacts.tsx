@@ -7,7 +7,7 @@ import { rememberProject } from '../App';
 import { CompanyForm, ContactForm } from './Contacts';
 import { RatingBadge, companyWarnings } from '../components/CompanyDetail';
 import { LazyInput } from '../components/ui';
-import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
+import { loadPdfMake, makePdfBlob, defaultLogo, imageDataUrl } from '../pdfgen';
 import { ContactImportDialog } from '../components/ContactImport';
 import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
@@ -174,8 +174,7 @@ export function ProjectContactsPage() {
           },
         ],
       };
-      const pdfMake = await loadPdfMake();
-      const blob: Blob = await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
+      const blob: Blob = await makePdfBlob(doc);
       const url = URL.createObjectURL(blob);
       if (w) w.location.href = url;
       else location.href = url;

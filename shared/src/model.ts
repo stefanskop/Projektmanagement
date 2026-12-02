@@ -80,6 +80,11 @@ export interface Settings extends BaseRecord {
   companyEmail: string;
   companyPhone: string;
   logoFileId?: string | null; // null = Standardlogo
+  /** Kopf-/Fußbanner für PDF-Dokumente (Bilddateien, empfohlen 2003 × 400 px) */
+  headerBannerFileId?: string | null;
+  footerBannerFileId?: string | null;
+  /** Kopfbanner ersetzt die Standard-Kopfzeile (Firmenzeile + Logo) */
+  bannerReplacesHeader?: boolean;
   signature: string; // "Gez. Bmstr. Dipl.-Ing. Stefan Skop"
   entryLabel: string; // Bezeichnung der datierten Einträge im PDF, z.B. "Anm." oder "Eintrag"
   endText: string;

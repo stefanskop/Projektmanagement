@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ldb } from '../db';
 import { api, clearLogin, storeLogin } from '../api';
 import { useNavigate } from 'react-router-dom';
-import { useProjects } from '../data';
+import { useProjects, useLogoUrl } from '../data';
 import { save } from '../db';
 import { Modal } from '../components/ui';
 import { RestoreDialog } from '../components/ProjectBackup';
@@ -12,6 +12,7 @@ import type { Project, UserInfo } from '../../../shared/src/index';
 
 export function ProjectsPage() {
   const { projects, loaded } = useProjects();
+  const logoUrl = useLogoUrl();
   const [showArchived, setShowArchived] = useState(false);
   const [q, setQ] = useState('');
   const [restoring, setRestoring] = useState(false);
@@ -50,7 +51,7 @@ export function ProjectsPage() {
       <div className="start-box">
         <div className="start-head">
           <div className="hdr-logo">
-            <img src="/logo.png" alt="Skop Bauconsulting" />
+            <img src={logoUrl} alt="Logo" />
           </div>
           <div>
             <div className="t">Projektmanagement</div>

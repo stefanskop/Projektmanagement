@@ -13,6 +13,7 @@ import { companyRoutes } from './companies';
 import { backupRoutes } from './backup';
 import { lookupRoutes } from './lookup';
 import { projectBackupRoutes } from './projectbackup';
+import { aiRoutes } from './ai';
 
 
 ensureAdmin();
@@ -31,6 +32,7 @@ companyRoutes(app);
 backupRoutes(app);
 lookupRoutes(app);
 projectBackupRoutes(app);
+aiRoutes(app);
 
 // Web-App ausliefern
 const here = path.dirname(fileURLToPath(import.meta.url));

@@ -159,3 +159,10 @@ export function blobToDataUrl(b: Blob): Promise<string> {
     r.readAsDataURL(b);
   });
 }
+
+/** Firmenlogo aus den Einstellungen (sonst Standardlogo) */
+export function useLogoUrl() {
+  const s = useSettings();
+  const url = useFileUrl(s.logoFileId);
+  return (s.logoFileId && url) || '/logo.png';
+}

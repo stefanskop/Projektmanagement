@@ -92,10 +92,55 @@ export async function generateProtocolPdf(protocolId: string): Promise<{ blob: B
     }
     (ctx as any).planSnips = snips;
   }
-  const pdfMake = await loadPdfMake();
   const doc = buildProtocolPdf(ctx);
-  const blob: Blob = await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
+  const blob = await makePdfBlob(doc);
   const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '_').slice(0, 80);
   const filename = `${safe(project.name.split(' - ')[0] || project.name)}_${protocol.code}_${safe(protocol.title)}.pdf`;
   return { blob, filename };
+}
+
+// ---------------------------------------------------------------- Kopf-/Fußbanner (Einstellungen → Logo & Design)
+type Banner = { img: string; ratio: number };
+async function loadBanner(id?: string | null): Promise<Banner | undefined> {
+  if (!id) return undefined;
+  const img = await imageDataUrl(id);
+  if (!img) return undefined;
+  const el = new Image();
+  el.src = img;
+  await el.decode().catch(() => {});
+  return { img, ratio: el.naturalWidth ? el.naturalHeight / el.naturalWidth : 0.2 };
+}
+
+/** Banner aus den Einstellungen in ein pdfmake-Dokument einbauen (oberhalb bzw. unterhalb des Inhalts) */
+export async function applyBanners(doc: any) {
+  const settings = normalize(((await ldb.records.get('settings')) || { id: 'settings', type: 'settings' }) as Settings);
+  const [head, foot] = await Promise.all([loadBanner(settings.headerBannerFileId), loadBanner(settings.footerBannerFileId)]);
+  if (!head && !foot) return doc;
+  const size = doc.pageSize;
+  const portraitW = size === 'A3' ? 841.89 : 595.28;
+  const portraitH = size === 'A3' ? 1190.55 : 841.89;
+  const W = typeof size === 'object' ? size.width : doc.pageOrientation === 'landscape' ? portraitH : portraitW;
+  const m = [...(doc.pageMargins || [40, 60, 40, 40])];
+  if (head) {
+    const h = Math.min(W * head.ratio, 150);
+    const orig = doc.header;
+    const banner = { image: head.img, fit: [W, h], alignment: 'center' };
+    doc.header = settings.bannerReplacesHeader !== false ? banner : (p: number, n: number, ps: any) => ({ stack: [banner, typeof orig === 'function' ? orig(p, n, ps) : orig || ''] });
+    m[1] = settings.bannerReplacesHeader !== false ? h + 14 : m[1] + h;
+  }
+  if (foot) {
+    const h = Math.min(W * foot.ratio, 120);
+    const orig = doc.footer;
+    doc.footer = (p: number, n: number, ps: any) => ({ stack: [typeof orig === 'function' ? orig(p, n, ps) : orig || '', { image: foot.img, fit: [W, h], alignment: 'center', margin: [0, 4, 0, 0] }] });
+    m[3] = m[3] + h + 4;
+  }
+  doc.pageMargins = m;
+  return doc;
+}
+
+/** PDF erzeugen (mit Bannern aus den Einstellungen) */
+export async function makePdfBlob(doc: any): Promise<Blob> {
+  const pdfMake = await loadPdfMake();
+  await applyBanners(doc);
+  return await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
 }

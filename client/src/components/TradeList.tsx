@@ -1,7 +1,7 @@
 // Gewerkeliste: alle Firmen eines oder mehrerer Gewerke (z.B. alle Maler) – Anzeige, PDF und Excel
 import { useMemo, useState } from 'react';
 import { useGlobal, useSettings } from '../data';
-import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
+import { loadPdfMake, makePdfBlob, defaultLogo, imageDataUrl } from '../pdfgen';
 import { Modal } from './ui';
 import { tradesOf, contactName, fmtDate, todayIso, type Company, type Contact, type Project } from '../../../shared/src/index';
 
@@ -108,8 +108,7 @@ export function TradeListDialog({ project, onClose }: { project?: Project; onClo
         footer: (p: number, n: number) => ({ columns: [{ text: `Stand ${fmtDate(todayIso())}`, fontSize: 7.5, color: '#6b6b6b' }, { text: `Seite ${p}/${n}`, alignment: 'right', fontSize: 8 }], margin: [40, 14, 40, 0] }),
         content,
       };
-      const pdfMake = await loadPdfMake();
-      const blob: Blob = await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
+      const blob: Blob = await makePdfBlob(doc);
       const url = URL.createObjectURL(blob);
       if (w) w.location.href = url;
       else location.href = url;

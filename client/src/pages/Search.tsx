@@ -5,7 +5,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ldb } from '../db';
 import { useGlobal, useProjects, useSettings } from '../data';
 import { DateInput } from '../components/ui';
-import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
+import { loadPdfMake, makePdfBlob, defaultLogo, imageDataUrl } from '../pdfgen';
 import { normalize, richTextToPlain, fmtDate, todayIso, contactName, STATUS_LABEL, type Item, type Protocol, type Entry, type AnyRecord, type ItemStatus } from '../../../shared/src/index';
 
 const LS = 'pw.search';
@@ -315,8 +315,7 @@ export function SearchPage() {
           { table: { headerRows: 1, widths: [62, '*', 120, 70, 50], body, dontBreakRows: true }, layout: { hLineWidth: () => 0.4, vLineWidth: () => 0, hLineColor: () => '#d0d5dd', paddingTop: () => 3, paddingBottom: () => 3 } },
         ],
       };
-      const pdfMake = await loadPdfMake();
-      const blob: Blob = await new Promise((res) => pdfMake.createPdf(doc).getBlob((b: Blob) => res(b)));
+      const blob: Blob = await makePdfBlob(doc);
       const url = URL.createObjectURL(blob);
       if (w) w.location.href = url;
       else location.href = url;
