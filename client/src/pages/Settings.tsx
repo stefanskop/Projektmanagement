@@ -96,8 +96,7 @@ const AI_INFO: Record<AiProv, { presets: [string, string][]; console: string; pr
   },
   gemini: {
     presets: [
-      ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
-      ['gemini-2.5-flash', 'Gemini 2.5 Flash – schneller, günstiger'],
+      ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite – schnell, günstig'],
     ],
     console: 'aistudio.google.com → API-Schlüssel abrufen',
     placeholder: 'AIza… oder AQ.…',

@@ -47,7 +47,7 @@ async function http(url: string, init: RequestInit & { timeoutMs?: number }) {
     const j: any = await r.json().catch(() => ({}));
     if (!r.ok) {
       const msg = j?.error?.message || j?.message || j?.detail || r.statusText;
-      const e: any = new Error(r.status === 401 || r.status === 403 ? `API-Schlüssel ungültig oder ohne Berechtigung (${r.status})` : r.status === 429 ? 'Zu viele Anfragen bzw. Kontingent erschöpft – bitte später erneut versuchen.' : `KI-Fehler ${r.status}: ${msg}`);
+      const e: any = new Error(r.status === 401 || r.status === 403 ? `API-Schlüssel ungültig oder ohne Berechtigung (${r.status})` : r.status === 429 ? 'Zu viele Anfragen bzw. Kontingent erschöpft – bitte später erneut versuchen.' : r.status === 404 ? `Das gewählte Modell ist beim Anbieter nicht (mehr) verfügbar – bitte „Modelle laden“ klicken und ein aktuelles Modell wählen. (${msg})` : `KI-Fehler ${r.status}: ${msg}`);
       e.status = r.status;
       throw e;
     }
