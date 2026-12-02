@@ -682,3 +682,19 @@ table.list.compact select, table.list.compact input { min-height: 32px; padding:
 .qa-h { font-weight: 700; color: var(--brand); margin-bottom: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 .qa-target { margin-bottom: 6px; font-weight: 600; }
 @media (max-width: 800px) { .qa-grid { grid-template-columns: 1fr; } }
+
+/* Firmenkartei */
+.fk-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.fk-bar .search-in { flex: 1; min-width: 260px; }
+.fk-table td { vertical-align: top; }
+.rating { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 700; color: #fff; border: none; }
+.rating.r1 { background: #15803d; } .rating.r2 { background: #65a30d; } .rating.r3 { background: #ca8a04; } .rating.r4 { background: #ea580c; } .rating.r5 { background: #b00045; }
+.rating-pick { display: inline-flex; gap: 3px; }
+.rating-pick .rating { opacity: 0.18; cursor: pointer; padding: 0; }
+.rating-pick .rating:hover { opacity: 0.6; }
+.rating-pick .rating.on { opacity: 1; box-shadow: 0 0 0 2px #fff, 0 0 0 3px currentColor; }
+.rating-pick.small .rating { width: 19px; height: 19px; font-size: 11px; }
+.cd-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: -6px; }
+.reg-links { display: flex; gap: 16px; flex-wrap: wrap; margin: 4px 0 8px; }
+.progress { height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin: 8px 0; }
+.progress > div { height: 100%; background: var(--brand-2); transition: width .3s; }

@@ -5,6 +5,7 @@ import { save } from '../db';
 import { useGlobal, useProjectData, useSettings } from '../data';
 import { rememberProject } from '../App';
 import { CompanyForm, ContactForm } from './Contacts';
+import { RatingBadge, companyWarnings } from '../components/CompanyDetail';
 import { LazyInput } from '../components/ui';
 import { loadPdfMake, defaultLogo, imageDataUrl } from '../pdfgen';
 import { ContactImportDialog } from '../components/ContactImport';
@@ -196,7 +197,12 @@ export function ProjectContactsPage() {
           <Toggle on={on} onChange={(v) => toggleCompany(co, v)} title={on ? 'aus dem Projekt entfernen' : 'zum Projekt hinzufügen'} />
           <i className={'fa-solid ' + (isOpen ? 'fa-caret-down' : 'fa-caret-right') + ' kc-caret'} />
           <span className="kc-name">
-            {co.name} <span className="kc-cnt">{(byCompany.get(co.id) || []).length}</span>
+            {co.name} <span className="kc-cnt">{(byCompany.get(co.id) || []).length}</span> <RatingBadge rating={co.rating} />
+            {companyWarnings(co).length > 0 && (
+              <span className="badge red" title={companyWarnings(co).join('\n')}>
+                ⚠
+              </span>
+            )}
           </span>
           <span className="kc-trade">{trades(co)}</span>
           <button className="btn small ghost" title="Firma bearbeiten" onClick={(e) => (e.stopPropagation(), setEditCompany(co))}>
@@ -346,7 +352,7 @@ export function ProjectContactsPage() {
         )}
         {!list.length && !own && <div className="empty">{filter === 'projekt' ? 'Noch keine Firmen im Projekt – unter „Alle Firmen“ per Schieberegler hinzufügen.' : 'Keine Firmen gefunden.'}</div>}
       </div>
-      {editCompany && <CompanyForm value={editCompany} onClose={() => setEditCompany(null)} />}
+      {editCompany && <CompanyForm value={editCompany} onClose={() => setEditCompany(null)} onEditContact={(k) => setEditContact(k)} />}
       {editContact && (
         <ContactForm
           value={editContact}

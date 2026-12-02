@@ -173,9 +173,46 @@ export async function lookupWebsite(input: { url?: string; email?: string }) {
   return res;
 }
 
+/** UID-Nummer beim EU-Dienst VIES prüfen (amtlich, kostenlos) – liefert Gültigkeit, Name und Adresse */
+export async function checkUid(raw: string) {
+  const uid = String(raw || '').replace(/[\s.-]/g, '').toUpperCase();
+  const m = /^([A-Z]{2})([0-9A-Z]{2,13})$/.exec(uid);
+  if (!m) throw new Error('UID-Nummer nicht gültig formatiert (z.B. ATU12345678)');
+  const cc = m[1] === 'GR' ? 'EL' : m[1];
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const r = await fetch(`https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${cc}/vat/${encodeURIComponent(m[2])}`, { signal: ctl.signal, headers: { Accept: 'application/json' } });
+    const j: any = await r.json().catch(() => ({}));
+    if (j.userError && !/^(VALID|INVALID)$/.test(j.userError)) throw new Error(`VIES-Dienst derzeit nicht verfügbar (${j.userError}) – bitte später erneut versuchen`);
+    const valid = !!(j.isValid ?? j.valid);
+    const clean = (s: any) => (typeof s === 'string' && !/^-+$/.test(s.trim()) ? s.trim() : '');
+    const address = clean(j.address)
+      .split(/\n+/)
+      .map((x: string) => x.trim())
+      .filter(Boolean)
+      .join(', ')
+      .replace(/\b(AT|A)-(?=\d{4})/g, '');
+    return { uid, valid, name: clean(j.name), address, checkedAt: new Date().toISOString() };
+  } catch (e: any) {
+    if (e.name === 'AbortError') throw new Error('VIES antwortet nicht (Zeitüberschreitung)');
+    if (e.message === 'fetch failed') throw new Error('VIES nicht erreichbar – hat die NAS Internetzugang?');
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 export function lookupRoutes(app: FastifyInstance) {
   app.register(async (r) => {
     r.addHook('preHandler', authenticate);
+    r.post('/api/lookup/uid', async (req, reply) => {
+      try {
+        return await checkUid((req.body as any)?.uid);
+      } catch (e: any) {
+        return reply.code(400).send({ error: e.message || String(e) });
+      }
+    });
     r.post('/api/lookup/website', async (req, reply) => {
       const { url, email } = (req.body || {}) as any;
       try {

@@ -93,15 +93,67 @@ export interface Settings extends BaseRecord {
   mailBodyTemplate: string;
 }
 
+/** Fachleistung/Gewerk einer Firma (ÖNORM B 1801-1 Kostenbereich + interne Büronummer) */
+export interface CompanyTrade {
+  kb?: string; // z.B. "KB 4 Bauwerk-Ausbau"
+  nr?: string; // interne Büronummer, z.B. "48"
+  name: string; // z.B. "Malerarbeiten"
+  befugnis?: string; // Prüfstand der Befugnis
+  gisaStatus?: string;
+}
+
+export interface CompanyGisa {
+  zahl?: string;
+  status?: string;
+  wortlaut?: string;
+  inhaber?: string;
+  fn?: string;
+  standort?: string;
+  datum?: string;
+  quelle?: string;
+  link?: string;
+}
+
 export interface Company extends BaseRecord {
   type: 'company';
   name: string;
+  /** Firmen-ID der Firmenkartei, z.B. "F0077" */
+  extId?: string;
   address?: string;
+  street?: string;
+  zip?: string;
+  city?: string;
+  web?: string;
+  /** Firmenbuchnummer */
+  fn?: string;
+  trades?: CompanyTrade[];
+  group?: string; // Konzern/Gruppe
+  legalStatus?: string; // Firmenbuch-Stand (Rechtsträger)
+  insolvency?: string; // Insolvenzbefund
+  insolvencyInfo?: { gericht?: string; az?: string; einordnung?: string; quelle?: string; edikt?: string; datum?: string } | null;
+  gisa?: CompanyGisa[];
+  connections?: { name: string; art?: string; link?: string }[];
+  eviUrl?: string;
+  wkoUrl?: string;
+  webCheck?: string;
+  webCheckDate?: string | null;
+  emailSuggestion?: string;
+  origin?: string; // Herkunft
+  sources?: string; // Erstquelle
+  contactText?: string; // Kontaktangabe laut Liste (Freitext)
+  /** Bewertung nach Schulnoten 1 (sehr gut) – 5 (nicht genügend) */
+  rating?: number | null;
+  ratingNote?: string;
+  ratedAt?: string | null;
+  ratedBy?: string | null;
+  /** letzter Datenabgleich */
+  checkedAt?: string | null;
+  uidValid?: boolean | null;
+  uidCheckedAt?: string | null;
   uid?: string; // UID-Nr. (auch für die Kostenverfolgung)
   trade?: string; // Gewerk der Firma (Vorgabe)
   phone?: string;
   email?: string;
-  web?: string;
   note?: string;
 }
 

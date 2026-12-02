@@ -7,3 +7,4 @@ export * from './baumaster';
 export * from './pdfDefects';
 export * from './schedule';
 export * from './contactimport';
+export * from './firmenliste';

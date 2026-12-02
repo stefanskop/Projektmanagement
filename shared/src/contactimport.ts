@@ -19,10 +19,12 @@ export interface ImpCompany {
   uid?: string;
   web?: string;
   persons: ImpPerson[];
+  /** weitere Firmenangaben (Firmenkartei: ID, Gewerke, GISA, Firmenbuch …) */
+  extra?: Partial<import('./model').Company>;
 }
 
 const clean = (s?: string) => (s || '').replace(/\s+/g, ' ').trim();
-const TITLES = /^(Ing\.|DI|Dipl\.-Ing\.|Dipl\.Ing\.|Mag\.|Dr\.|Bmstr\.|BM|Prof\.|MSc|BSc|MBA|Arch\.|DI\(FH\)|Ing|Mag\.a|Dr\.in)$/i;
+const TITLES = /^(Ing\.?|DI|Dipl\.-Ing\.?|Dipl\.Ing\.?|Dipl\.-Kfm\.?|Mag\.?|Mag\.a|Dr\.?|Dr\.in|Bmstr\.?|Bmst\.?|BM|Baumeister|Prof\.?|MSc|BSc|MBA|Arch\.?|DI\(FH\)|FH-Prof\.?|Ök\.-Rat|KR|Komm\.-Rat|Bakk\.?|Mst\.?|Ing\.in)$/i;
 
 /** "Dipl.-Ing. Max Muster" → Titel, Vorname, Nachname (Nachname = letztes Wort) */
 export function splitName(full: string): { title: string; firstName: string; lastName: string } {
@@ -397,4 +399,48 @@ export function parseSignature(text: string): SignatureResult {
     company: { name: companyLine, address: base.address, phone, email: general || (person ? '' : personal || ''), web: base.web, uid: base.uid, fn: base.fn },
     person,
   };
+}
+
+// ---------------------------------------------------------------- Firmen-Abgleich (Dubletten)
+const LEGAL_WORDS = new Set(['gmbh', 'gesmbh', 'gesmbhco', 'mbh', 'ges', 'gesellschaft', 'co', 'kg', 'og', 'eu', 'ag', 'se', 'nfg', 'nfgkg', 'und', 'der', 'die', 'das', 'firma', 'fa', 'ing', 'bmst', 'di', 'mag', 'dr', 'dipl']);
+const umlaut = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+/** Kernname ohne Rechtsform/Titel: "Irkowsky & Leitner Gesellschaft m.b.H." → "irkowsky leitner" */
+export function coreName(name?: string | null) {
+  return umlaut(name || '')
+    .replace(/\bm\.?\s?b\.?\s?h\.?/g, ' ')
+    .replace(/\bges\.?\s?m\.?\s?b\.?\s?h\.?/g, ' ')
+    .replace(/\be\.\s?u\.?/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((w) => w && !LEGAL_WORDS.has(w))
+    .join(' ')
+    .trim();
+}
+const FREE = /^(gmail\.com|googlemail\.com|gmx\.\w+|aon\.at|a1\.net|chello\.at|hotmail\.\w+|outlook\.\w+|live\.\w+|yahoo\.\w+|icloud\.com|me\.com|web\.de|liwest\.at|drei\.at|kabsi\.at|utanet\.at|inode\.at|tele2\.at|magenta\.at|t-online\.de)$/i;
+export const mailDomain = (e?: string | null) => {
+  const d = (e || '').split(/[;,\s]/)[0].split('@')[1]?.toLowerCase().trim() || '';
+  return d && !FREE.test(d) ? d : '';
+};
+const tokens = (s: string) => new Set(coreName(s).split(' ').filter((w) => w.length >= 4));
+
+/** Wahrscheinlich dieselbe Firma? (Kernname gleich, oder gleiche Mail-Domain + gemeinsames Namenswort, Ort passt) */
+export function sameCompany(a: { name: string; email?: string; zip?: string; city?: string; address?: string; web?: string }, b: { name: string; email?: string; zip?: string; city?: string; address?: string; web?: string }) {
+  const ca = coreName(a.name),
+    cb = coreName(b.name);
+  if (!ca || !cb) return false;
+  const placeA = (a.zip || (a.address || '').match(/\b\d{4}\b/)?.[0] || '').trim();
+  const placeB = (b.zip || (b.address || '').match(/\b\d{4}\b/)?.[0] || '').trim();
+  const placeOk = !placeA || !placeB || placeA === placeB;
+  if (ca === cb) return placeOk;
+  const ta = tokens(a.name),
+    tb = tokens(b.name);
+  const common = [...ta].filter((t) => tb.has(t)).length;
+  const da = mailDomain(a.email) || (a.web || '').replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].toLowerCase();
+  const db = mailDomain(b.email) || (b.web || '').replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].toLowerCase();
+  // Name abweichend: nur mit bekanntem, gleichem Standort (sonst z.B. Niederlassungen derselben Firma)
+  const samePlace = !!placeA && placeA === placeB;
+  if (da && da === db && common >= 1 && samePlace) return true;
+  // ein Name enthält den anderen vollständig ("Irkowsky Leitner" ⊂ "Irkowsky Leitner Gesellschaft …")
+  if (samePlace && common >= 1 && (ca.startsWith(cb + ' ') || cb.startsWith(ca + ' ')) && Math.min(ca.length, cb.length) >= 6) return true;
+  return false;
 }

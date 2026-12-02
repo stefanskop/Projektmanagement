@@ -1,12 +1,12 @@
 // Import von Firmen & Kontakten: PDF-Kontaktliste (Baumaster), Outlook-Visitenkarten (.vcf), Outlook-CSV.
 // Firmen und Kontakte sind projektübergreifend gespeichert – sie bleiben erhalten, auch wenn Projekte gelöscht werden.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { save, saveMany, getRec } from '../db';
 import { uuid } from '../../../shared/src/index';
 import { useGlobal } from '../data';
 import { extractPdf } from '../pdfextract';
 import { Modal } from './ui';
-import { parseContactListPdf, parseVcards, parseOutlookCsv, type ImpCompany, type ImpPerson, type Company, type Contact, type Project } from '../../../shared/src/index';
+import { sameCompany, coreName, mailDomain, parseCompanyWorkbook, parseContactListPdf, parseVcards, parseOutlookCsv, type ImpCompany, type ImpPerson, type Company, type Contact, type Project } from '../../../shared/src/index';
 
 const norm = (s?: string | null) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
@@ -35,6 +35,44 @@ const CO_FIELDS: [keyof ImpCompany, keyof Company, string][] = [
   ['uid', 'uid', 'UID'],
   ['web', 'web', 'Webseite'],
 ];
+/** Bezeichnungen der Zusatzfelder (Firmenkartei) */
+const EXTRA_LABEL: Record<string, string> = {
+  extId: 'Firmen-ID',
+  street: 'Straße',
+  zip: 'PLZ',
+  city: 'Ort',
+  fn: 'FN',
+  trades: 'Gewerke',
+  group: 'Gruppe',
+  legalStatus: 'Firmenbuch',
+  insolvency: 'Insolvenz',
+  insolvencyInfo: 'Insolvenzprüfung',
+  gisa: 'GISA',
+  connections: 'Verbindungen',
+  eviUrl: 'EVI',
+  wkoUrl: 'WKO',
+  webCheck: 'Webbefund',
+  webCheckDate: 'Web-Datum',
+  emailSuggestion: 'E-Mail-Vorschlag',
+  origin: 'Herkunft',
+  sources: 'Quelle',
+  contactText: 'Kontakt',
+};
+const same = (a: unknown, b: unknown) => (typeof a === 'string' || typeof b === 'string' ? norm(String(a ?? '')) === norm(String(b ?? '')) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null));
+
+/** Excel-Arbeitsmappe einlesen (alle Blätter außer reinen Gewerke-Registern) */
+async function readWorkbook(f: File) {
+  const m: any = await import('read-excel-file');
+  const names: string[] = await m.readSheetNames(f);
+  const hasFirmen = names.includes('Firmen');
+  const sheets: Record<string, any[][]> = {};
+  for (const n of names) {
+    if (hasFirmen && /^(o?KB\d|oKB|Start|Gewerke$|Paketliste|Importbelege|Quellen|Firmenzuordnung)/i.test(n)) continue;
+    sheets[n] = await m.default(f, { sheet: n });
+  }
+  return parseCompanyWorkbook(sheets);
+}
+
 const P_FIELDS: [keyof ImpPerson, keyof Contact, string][] = [
   ['title', 'title', 'Titel'],
   ['function', 'function', 'Funktion'],
@@ -65,12 +103,18 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
           const r = parseContactListPdf(await extractPdf(await f.arrayBuffer()));
           all.push(...r.companies);
           w.push(...r.warnings.map((x) => `${f.name}: ${x}`));
+        } else if (/\.xls[xm]$/i.test(f.name)) {
+          setBusy(`Lese ${f.name} …`);
+          const r = await readWorkbook(f);
+          all.push(...r.companies);
+          w.push(...r.warnings.map((x) => `${f.name}: ${x}`));
+          if (r.kind === 'firmenkartei') w.push(`${f.name}: Firmenkartei erkannt – ${r.stats.companies} Firmen, ${r.stats.trades} Gewerkzuordnungen, ${r.stats.gisa} GISA-Befunde, ${r.stats.contacts} Ansprechpersonen.`);
         } else if (/\.vcf$/i.test(f.name) || /vcard/i.test(f.type)) all.push(...parseVcards(await readText(f)));
         else if (/\.csv$/i.test(f.name)) {
           const r = parseOutlookCsv(await readText(f));
           if (!r.length) w.push(`${f.name}: keine Outlook-Kontakte erkannt (Spalten „Vorname“, „Nachname“, „Firma“ …)`);
           all.push(...r);
-        } else w.push(`${f.name}: Dateityp nicht unterstützt (PDF, VCF oder CSV)`);
+        } else w.push(`${f.name}: Dateityp nicht unterstützt (PDF, Excel, VCF oder CSV)`);
       } catch (e: any) {
         w.push(`${f.name}: ${e.message || e}`);
       }
@@ -78,11 +122,12 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
     // gleiche Firmen aus mehreren Dateien zusammenführen
     const merged = new Map<string, ImpCompany>();
     for (const c of all) {
-      const k = norm(c.name);
+      const k = c.extra?.extId || norm(c.name);
       const m = merged.get(k);
       if (!m) merged.set(k, { ...c, persons: [...c.persons] });
       else {
         for (const [f] of CO_FIELDS) if (!m[f] && c[f]) (m as any)[f] = c[f];
+        if (c.extra) m.extra = { ...(c.extra || {}), ...(m.extra || {}) };
         for (const p of c.persons) if (!m.persons.some((x) => norm(x.firstName + ' ' + x.lastName) === norm(p.firstName + ' ' + p.lastName))) m.persons.push(p);
       }
     }
@@ -93,11 +138,42 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
   };
 
   // Abgleich mit dem vorhandenen Bestand
+  // Index für die unscharfe Zuordnung (Kernname, Namenswörter, Mail-Domain)
+  const idx = useMemo(() => {
+    const byTok = new Map<string, Company[]>();
+    const add = (k: string, c: Company) => k && byTok.set(k, [...(byTok.get(k) || []), c]);
+    for (const c of companies) {
+      add('#' + coreName(c.name), c);
+      for (const t of coreName(c.name).split(' ')) if (t.length >= 4) add(t, c);
+      add('@' + mailDomain(c.email), c);
+    }
+    return byTok;
+  }, [companies]);
+  const candidates = (p: { name: string; email?: string }) => {
+    const set = new Set<Company>();
+    for (const k of ['#' + coreName(p.name), '@' + mailDomain(p.email), ...coreName(p.name).split(' ').filter((t) => t.length >= 4)]) for (const c of idx.get(k) || []) set.add(c);
+    return [...set];
+  };
+  const claimed = new Set<string>(); // jede vorhandene Firma höchstens einmal zuordnen
   const plan: Plan[] = (data || []).map((co) => {
-    const existing = co.name ? companies.find((c) => norm(c.name) === norm(co.name)) : undefined;
+    const probe = { name: co.name, email: co.email, zip: co.extra?.zip, city: co.extra?.city, address: co.address, web: co.web };
+    const free = (c: Company) => !c.extId || !co.extra?.extId || c.extId === co.extra.extId;
+    const existing = co.name
+      ? (co.extra?.extId && companies.find((c) => c.extId === co.extra!.extId)) ||
+        companies.find((c) => norm(c.name) === norm(co.name) && (!co.extra?.zip || !c.zip || c.zip === co.extra.zip) && free(c)) ||
+        candidates(probe).find((c) => free(c) && !claimed.has(c.id) && sameCompany(probe, c))
+      : undefined;
+    if (existing) claimed.add(existing.id);
     const diff = <A, B>(src: A, dst: B | undefined, fields: [keyof A, keyof B, string][]) =>
       fields.filter(([a, b]) => src[a] && norm(String(src[a])) !== norm(String((dst as any)?.[b] || '')) && (overwrite || !(dst as any)?.[b])).map(([, , l]) => l);
-    const coChanges = existing ? diff(co, existing, CO_FIELDS) : [];
+    const coChanges = existing
+      ? [
+          ...diff(co, existing, CO_FIELDS),
+          ...Object.entries(co.extra || {})
+            .filter(([k, v]) => !same(v, (existing as any)[k]) && (overwrite || !(existing as any)[k] || (Array.isArray((existing as any)[k]) && !(existing as any)[k].length)))
+            .map(([k]) => EXTRA_LABEL[k] || k),
+        ]
+      : [];
     const pool = contacts.filter((c) => (c.companyId || null) === (existing?.id || null));
     const persons = co.persons.map((p) => {
       const ex =
@@ -123,6 +199,8 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
       let companyId: string | null = x.existing?.id || null;
       const coPatch: Partial<Company> = {};
       for (const [a, b] of CO_FIELDS) if (x.co[a] && (overwrite || !(x.existing as any)?.[b])) (coPatch as any)[b] = x.co[a];
+      for (const [k, v] of Object.entries(x.co.extra || {}))
+        if (!x.existing || (!same(v, (x.existing as any)[k]) && (overwrite || !(x.existing as any)[k] || (Array.isArray((x.existing as any)[k]) && !(x.existing as any)[k].length)))) (coPatch as any)[k] = v;
       if (x.co.name && !x.existing) {
         companyId = uuid();
         batch.push({ type: 'company', id: companyId, set: { name: x.co.name, ...coPatch } });
@@ -190,13 +268,13 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
       }
     >
       <p className="small">
-        Unterstützt werden: <b>Kontaktliste als PDF</b> (z.B. Baumaster „Kontakte-Liste“ mit Firma, Gewerk, E-Mail, Telefon, Adresse), <b>Outlook-Visitenkarten</b> (.vcf – in Outlook Kontakt
+        Unterstützt werden: <b>Firmenliste/Firmenkartei als Excel</b> (.xlsx/.xlsm – alle Angaben inkl. Firmen-ID, Gewerke, GISA, Firmenbuch, Insolvenzprüfung, Verbindungen), <b>Kontaktliste als PDF</b> (z.B. Baumaster „Kontakte-Liste“ mit Firma, Gewerk, E-Mail, Telefon, Adresse), <b>Outlook-Visitenkarten</b> (.vcf – in Outlook Kontakt
         öffnen → Datei → Speichern unter → vCard, oder mehrere Kontakte als Visitenkarten weiterleiten) und <b>Outlook-Export</b> (.csv – Datei → Öffnen und Exportieren → Exportieren →
         Kommagetrennte Werte). Mehrere Dateien gleichzeitig möglich.
       </p>
       <label className="btn">
-        <i className="fa-solid fa-folder-open" /> Dateien wählen (PDF, VCF, CSV)
-        <input type="file" multiple accept=".pdf,.vcf,.csv,application/pdf,text/vcard,text/x-vcard,text/csv" hidden onChange={(e) => read(e.target.files)} />
+        <i className="fa-solid fa-folder-open" /> Dateien wählen (PDF, Excel, VCF, CSV)
+        <input type="file" multiple accept=".pdf,.xlsx,.xlsm,.vcf,.csv,application/pdf,text/vcard,text/x-vcard,text/csv" hidden onChange={(e) => read(e.target.files)} />
       </label>
       {!!files.length && <span className="small" style={{ marginLeft: 10 }}>{files.join(', ')}</span>}
       {warn.map((w, i) => (
@@ -268,6 +346,7 @@ function ImpRows({ x }: { x: Plan }) {
       <tr className="imp-co">
         <td>
           <b>{x.co.name || 'Ohne Firma'}</b>
+          {x.existing && x.existing.name.trim().toLowerCase() !== x.co.name.trim().toLowerCase() && <div className="small muted">= vorhanden als „{x.existing.name}“</div>}
         </td>
         <td>{x.co.trade}</td>
         <td className="small">{x.co.email}</td>

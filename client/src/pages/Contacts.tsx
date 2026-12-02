@@ -1,247 +1,217 @@
-import { useRef, useState } from 'react';
-import { api } from '../api';
+import { useEffect, useMemo, useState } from 'react';
 import { useGlobal } from '../data';
 import { save, remove } from '../db';
 import { Modal } from '../components/ui';
-import { SyncBadge } from '../App';
-import { contactName, parsePastedCompany, type Company, type Contact } from '../../../shared/src/index';
+import { CompanyDetail, RatingPicker, companyWarnings } from '../components/CompanyDetail';
+import { CompanySyncDialog } from '../components/CompanySync';
+import { DuplicatesDialog } from '../components/Duplicates';
+import { contactName, tradesOf, type Company, type Contact, type CompanyTrade } from '../../../shared/src/index';
 import { ContactImportDialog } from '../components/ContactImport';
 import { QuickAddDialog } from '../components/QuickAdd';
 import { TradeListDialog } from '../components/TradeList';
 
 export function ContactsPage() {
   const { companies, contacts } = useGlobal();
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => sessionStorage.getItem('pw.fk.q') || '');
+  const [trade, setTrade] = useState('');
+  const [rate, setRate] = useState<'' | 'gut' | 'schlecht' | 'ohne'>('');
+  const [onlyWarn, setOnlyWarn] = useState(false);
+  const [sort, setSort] = useState<{ k: 'name' | 'rating' | 'ort' | 'id'; d: 1 | -1 }>({ k: 'name', d: 1 });
   const [editCompany, setEditCompany] = useState<Partial<Company> | null>(null);
   const [editContact, setEditContact] = useState<Partial<Contact> | null>(null);
   const [imp, setImp] = useState(false);
   const [quick, setQuick] = useState(false);
   const [trades, setTrades] = useState(false);
-  const ql = q.toLowerCase();
-  const byCompany = (cid: string | null) => contacts.filter((c) => (c.companyId || null) === cid);
-  const match = (c: Contact) => !q || `${contactName(c)} ${c.email} ${c.function}`.toLowerCase().includes(ql);
-  const groups = [...companies.map((co) => ({ co, list: byCompany(co.id) })), { co: null as Company | null, list: byCompany(null) }].filter(
-    (g) => !q || (g.co && g.co.name.toLowerCase().includes(ql)) || g.list.some(match),
+  const [sync, setSync] = useState(false);
+  const [dups, setDups] = useState(false);
+  const [limit, setLimit] = useState(150);
+  useEffect(() => sessionStorage.setItem('pw.fk.q', q), [q]);
+  const byCompany = useMemo(() => {
+    const m = new Map<string, Contact[]>();
+    for (const c of contacts) {
+      const k = c.companyId || '_';
+      m.set(k, [...(m.get(k) || []), c]);
+    }
+    return m;
+  }, [contacts]);
+  // Gewerke-Auswahl (nach Büronummer sortiert)
+  const tradeOptions = useMemo(() => {
+    const m = new Map<string, { label: string; key: string; n: number }>();
+    for (const co of companies)
+      for (const t of co.trades?.length ? co.trades : tradesOf(co.trade).map((name) => ({ name }) as CompanyTrade)) {
+        const key = t.name.toLowerCase();
+        const e = m.get(key) || { label: (t.nr ? t.nr + ' ' : '') + t.name, key, n: 0 };
+        e.n++;
+        m.set(key, e);
+      }
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label, 'de', { numeric: true }));
+  }, [companies]);
+  const ql = q.toLowerCase().trim();
+  const list = companies
+    .filter((co) => {
+      if (trade && !(co.trades?.length ? co.trades.map((t) => t.name) : tradesOf(co.trade)).some((t) => t.toLowerCase() === trade)) return false;
+      if (rate === 'gut' && !(co.rating && co.rating <= 2)) return false;
+      if (rate === 'schlecht' && !(co.rating && co.rating >= 4)) return false;
+      if (rate === 'ohne' && co.rating) return false;
+      if (onlyWarn && !companyWarnings(co).length) return false;
+      if (!ql) return true;
+      const hay = [co.name, co.extId, co.trade, co.city, co.zip, co.address, co.email, co.phone, co.group, co.uid, co.fn, ...(byCompany.get(co.id) || []).map((k) => `${contactName(k)} ${k.email || ''}`)].join(' ').toLowerCase();
+      return ql.split(/\s+/).every((w) => hay.includes(w));
+    })
+    .sort((a, b) => {
+      const v = (c: Company) => (sort.k === 'rating' ? c.rating || 9 : sort.k === 'ort' ? `${c.zip || ''} ${c.city || ''}` : sort.k === 'id' ? c.extId || 'zzz' : c.name);
+      const x = v(a),
+        y = v(b);
+      return (typeof x === 'number' ? (x as number) - (y as number) : String(x).localeCompare(String(y), 'de', { numeric: true })) * sort.d;
+    });
+  const noCompany = (byCompany.get('_') || []).filter((k) => !ql || `${contactName(k)} ${k.email} ${k.function}`.toLowerCase().includes(ql));
+  const th = (k: typeof sort.k, label: string, w?: number) => (
+    <th style={{ width: w, cursor: 'pointer' }} onClick={() => setSort({ k, d: sort.k === k ? ((-sort.d) as 1 | -1) : 1 })}>
+      {label} {sort.k === k ? (sort.d === 1 ? '▲' : '▼') : ''}
+    </th>
   );
+  const exportXlsx = async () => {
+    const write = (await import('write-excel-file')).default as any;
+    const head = ['Firmen-ID', 'Firma', 'Gewerke', 'Straße', 'PLZ', 'Ort', 'Telefon', 'E-Mail', 'Webseite', 'UID', 'FN', 'Note', 'Bewertung', 'Hinweise', 'Ansprechpersonen'].map((v) => ({ value: v, fontWeight: 'bold', backgroundColor: '#E1EBF5' }));
+    const rows = list.map((co) =>
+      [co.extId, co.name, co.trade, co.street || co.address, co.zip, co.city, co.phone, co.email, co.web, co.uid, co.fn, co.rating ?? '', co.ratingNote, companyWarnings(co).join('; '), (byCompany.get(co.id) || []).map((k) => [contactName(k), k.function, k.phone || k.mobile, k.email].filter(Boolean).join(' – ')).join('\n')].map((v) => ({ value: v === undefined || v === null ? '' : v, wrap: true })),
+    );
+    await write([head, ...rows], { columns: [{ width: 10 }, { width: 36 }, { width: 28 }, { width: 26 }, { width: 7 }, { width: 18 }, { width: 16 }, { width: 28 }, { width: 22 }, { width: 13 }, { width: 10 }, { width: 6 }, { width: 30 }, { width: 24 }, { width: 50 }], fileName: `Firmenkartei_${new Date().toISOString().slice(0, 10)}.xlsx` });
+  };
   return (
     <>
       <div className="topbar">
         <h1>Firmen & Kontakte</h1>
+        <span className="badge">{companies.length} Firmen · {contacts.length} Kontakte</span>
         <div className="grow" />
         <button className="btn primary" onClick={() => setQuick(true)} title="E-Mail-Signatur oder Visitenkarten-Text einfügen">
           <i className="fa-solid fa-wand-magic-sparkles" /> Schnell anlegen
         </button>
-        <button className="btn" onClick={() => setImp(true)}>
-          <i className="fa-solid fa-file-import" /> Import (PDF / Outlook)
+        <button className="btn" onClick={() => setImp(true)} title="Firmenliste (Excel), Kontaktliste (PDF), Outlook-Visitenkarten oder CSV einlesen">
+          <i className="fa-solid fa-file-import" /> Import
+        </button>
+        <button className="btn" onClick={() => setSync(true)} title="UID-Nummern (VIES) und Homepages aller Firmen abgleichen">
+          <i className="fa-solid fa-rotate" /> Firmendaten abgleichen
         </button>
         <button className="btn" onClick={() => setTrades(true)}>
           <i className="fa-solid fa-list-check" /> Gewerkeliste
         </button>
+        <button className="btn" onClick={() => setDups(true)} title="Doppelt angelegte Firmen finden und zusammenführen">
+          <i className="fa-solid fa-code-merge" /> Dubletten
+        </button>
+        <button className="btn" onClick={exportXlsx} title="Gefilterte Liste als Excel">
+          <i className="fa-solid fa-file-excel" />
+        </button>
         <button className="btn" onClick={() => setEditCompany({})}>
           + Firma
         </button>
-        <button className="btn primary" onClick={() => setEditContact({})}>
+        <button className="btn" onClick={() => setEditContact({})}>
           + Kontakt
         </button>
       </div>
-      <input placeholder="Suchen…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 360, marginBottom: 12 }} />
-      {groups.map(({ co, list }) =>
-        co || list.length ? (
-          <div className="card" key={co?.id || 'none'}>
-            <div className="row" style={{ alignItems: 'center' }}>
-              <div>
-                <b>{co ? co.name : 'Ohne Firma'}</b>
-                {co && <div className="muted small">{[co.address, co.uid && 'UID ' + co.uid, co.phone, co.email].filter(Boolean).join(' · ')}</div>}
-              </div>
-              {co && (
-                <div style={{ flex: '0 0 auto', display: 'flex', gap: 6 }}>
-                  <button className="btn small" onClick={() => setEditContact({ companyId: co.id })}>
-                    + Kontakt
-                  </button>
-                  <button className="btn small" onClick={() => setEditCompany(co)}>
-                    Bearbeiten
-                  </button>
-                </div>
-              )}
-            </div>
-            {!!list.length && (
-              <table className="list" style={{ marginTop: 8 }}>
-                <tbody>
-                  {list.filter((c) => match(c) || (co && co.name.toLowerCase().includes(ql))).map((c) => (
-                    <tr key={c.id} className="click" onClick={() => setEditContact(c)}>
-                      <td style={{ width: '28%' }}>
-                        {c.title ? c.title + ' ' : ''}
-                        {contactName(c)}
-                      </td>
-                      <td className="small muted">{c.function}</td>
-                      <td className="small">{[c.phone, c.mobile].filter(Boolean).join(' · ')}</td>
-                      <td className="small">{c.email}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        ) : null,
+      <div className="fk-bar">
+        <span className="search-in">
+          <i className="fa-solid fa-magnifying-glass" />
+          <input placeholder="Suche: Firma, Ort, Gewerk, ID, UID, Ansprechperson, E-Mail …" value={q} onChange={(e) => setQ(e.target.value)} />
+        </span>
+        <select value={trade} onChange={(e) => setTrade(e.target.value)} style={{ maxWidth: 260 }}>
+          <option value="">Alle Gewerke</option>
+          {tradeOptions.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label} ({t.n})
+            </option>
+          ))}
+        </select>
+        <select value={rate} onChange={(e) => setRate(e.target.value as typeof rate)} style={{ maxWidth: 190 }}>
+          <option value="">Alle Bewertungen</option>
+          <option value="gut">Note 1–2</option>
+          <option value="schlecht">Note 4–5</option>
+          <option value="ohne">nicht bewertet</option>
+        </select>
+        <label className="check" style={{ margin: 0 }}>
+          <input type="checkbox" checked={onlyWarn} onChange={(e) => setOnlyWarn(e.target.checked)} /> nur mit Hinweisen (Insolvenz, gelöscht)
+        </label>
+        <span className="small muted">{list.length} Treffer</span>
+      </div>
+      <div className="tablewrap">
+        <table className="list fk-table">
+          <thead>
+            <tr>
+              {th('rating', 'Note', 120)}
+              {th('id', 'ID', 70)}
+              {th('name', 'Firma')}
+              <th>Gewerke</th>
+              {th('ort', 'Ort', 170)}
+              <th>Telefon</th>
+              <th>E-Mail</th>
+              <th style={{ width: 60 }}>Pers.</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.slice(0, limit).map((co) => {
+              const w = companyWarnings(co);
+              const ks = byCompany.get(co.id) || [];
+              return (
+                <tr key={co.id} className="click" onClick={() => setEditCompany(co)}>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <RatingPicker small value={co.rating} onChange={(v) => save<Company>('company', co.id, { rating: v, ratedAt: v ? new Date().toISOString() : null })} />
+                  </td>
+                  <td className="small muted">{co.extId}</td>
+                  <td>
+                    <b>{co.name}</b>
+                    {w.length > 0 && (
+                      <span className="badge red" title={w.join('\n')} style={{ marginLeft: 6 }}>
+                        ⚠
+                      </span>
+                    )}
+                    {co.group && <div className="small muted">{co.group}</div>}
+                  </td>
+                  <td className="small">{co.trade}</td>
+                  <td className="small">{[co.zip, co.city].filter(Boolean).join(' ') || co.address}</td>
+                  <td className="small">{co.phone}</td>
+                  <td className="small">{co.email}</td>
+                  <td className="small c">{ks.length || ''}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {list.length > limit && (
+        <button className="btn" style={{ margin: '10px auto', display: 'block' }} onClick={() => setLimit(limit + 300)}>
+          weitere {Math.min(300, list.length - limit)} von {list.length - limit} anzeigen
+        </button>
       )}
-      {editCompany && <CompanyForm value={editCompany} onClose={() => setEditCompany(null)} />}
+      {!!noCompany.length && !trade && !rate && !onlyWarn && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <b>Kontakte ohne Firma ({noCompany.length})</b>
+          <table className="list compact" style={{ marginTop: 6 }}>
+            <tbody>
+              {noCompany.map((k) => (
+                <tr key={k.id} className="click" onClick={() => setEditContact(k)}>
+                  <td>{[k.title, contactName(k)].filter(Boolean).join(' ')}</td>
+                  <td className="small muted">{k.function}</td>
+                  <td className="small">{[k.phone, k.mobile].filter(Boolean).join(' · ')}</td>
+                  <td className="small">{k.email}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {editCompany && <CompanyDetail value={editCompany} onClose={() => setEditCompany(null)} onEditContact={(k) => setEditContact(k)} />}
       {editContact && <ContactForm value={editContact} onClose={() => setEditContact(null)} />}
       {imp && <ContactImportDialog onClose={() => setImp(false)} />}
       {quick && <QuickAddDialog onClose={() => setQuick(false)} />}
       {trades && <TradeListDialog onClose={() => setTrades(false)} />}
+      {dups && <DuplicatesDialog onClose={() => setDups(false)} />}
+      {sync && <CompanySyncDialog companies={list} onClose={() => setSync(false)} />}
     </>
   );
 }
 
-export function CompanyForm({ value, onClose, onSaved }: { value: Partial<Company>; onClose: () => void; onSaved?: (id: string) => void }) {
-  const [c, setC] = useState({ name: '', address: '', phone: '', email: '', uid: '', trade: '', web: '', ...value });
-  const [paste, setPaste] = useState<string | null>(null);
-  const f = (k: 'name' | 'address' | 'phone' | 'email' | 'uid' | 'trade' | 'web') => ({ value: c[k] || '', onChange: (e: any) => setC({ ...c, [k]: e.target.value }) });
-  const q = encodeURIComponent(c.name || '');
-  const LBL: Record<string, string> = { address: 'Adresse', phone: 'Telefon', email: 'E-Mail', uid: 'UID', web: 'Webseite' };
-  /** gefundene Angaben übernehmen: leere Felder sofort, vorhandene nur nach Rückfrage (bzw. gar nicht bei automatischer Suche) */
-  const apply = (r: Partial<Record<'address' | 'phone' | 'email' | 'uid' | 'web', string>>, ask: boolean, cur = c) => {
-    const next = { ...cur };
-    const taken: string[] = [];
-    (['address', 'phone', 'email', 'uid', 'web'] as const).forEach((k) => {
-      const v = (r[k] || '').trim();
-      if (!v || v === next[k]) return;
-      if (!next[k] || (ask && confirm(`${LBL[k]} ersetzen?\n\nbisher: ${next[k]}\nneu: ${v}`))) {
-        (next as any)[k] = v;
-        taken.push(LBL[k]);
-      }
-    });
-    setC(next);
-    return taken;
-  };
-  const takePaste = () => {
-    const n = apply(parsePastedCompany(paste || ''), true);
-    setPaste(null);
-    if (!n.length) alert('Im eingefügten Text wurden keine neuen Angaben (Adresse, Telefon, E-Mail, UID, Webseite) gefunden.');
-  };
-  // Firmendaten von der Homepage (Impressum) holen
-  const [look, setLook] = useState<{ busy?: boolean; msg?: string; err?: boolean } | null>(null);
-  const looked = useRef(new Set<string>());
-  const cRef = useRef(c);
-  cRef.current = c;
-  const fromWeb = async (auto: boolean) => {
-    const cur = cRef.current;
-    const key = (cur.web || cur.email || '').trim().toLowerCase();
-    if (!key) return !auto && setLook({ msg: 'Bitte zuerst Webseite oder E-Mail-Adresse der Firma eintragen.', err: true });
-    if (auto && (looked.current.has(key) || (cur.address && cur.phone && cur.email && cur.uid))) return;
-    looked.current.add(key);
-    setLook({ busy: true, msg: `Suche Firmendaten auf der Homepage …` });
-    try {
-      const r = await api<{ source: string; web: string; address: string; phone: string; email: string; uid: string; fn: string }>('/api/lookup/website', { body: cur.web ? { url: cur.web } : { email: cur.email } });
-      const taken = apply(r, !auto, cRef.current);
-      setLook({ msg: taken.length ? `Übernommen von ${r.source.replace(/^https?:\/\//, '')}: ${taken.join(', ')}${r.fn ? ' · ' + r.fn : ''}` : `Auf ${r.source.replace(/^https?:\/\//, '')} keine weiteren Angaben gefunden.` });
-    } catch (e: any) {
-      setLook({ msg: e.status ? e.message : 'Server nicht erreichbar', err: true });
-    }
-  };
-  // bei neuen Firmen automatisch, sobald Webseite oder E-Mail eingetragen ist
-  const autoLook = () => !value.id && setTimeout(() => fromWeb(true), 50);
-  return (
-    <Modal
-      title={value.id ? 'Firma bearbeiten' : 'Neue Firma'}
-      onClose={onClose}
-      actions={
-        <>
-          {value.id && (
-            <button className="btn danger" onClick={() => confirm('Firma löschen? Kontakte bleiben erhalten.') && remove('company', value.id!).then(onClose)}>
-              Löschen
-            </button>
-          )}
-          <div style={{ flex: 1 }} />
-          <button className="btn" onClick={onClose}>
-            Abbrechen
-          </button>
-          <button
-            className="btn primary"
-            disabled={!c.name}
-            onClick={async () => {
-              const id = await save<Company>('company', value.id || null, { name: c.name, address: c.address, phone: c.phone, email: c.email, uid: c.uid, trade: c.trade, web: c.web });
-              onSaved?.(id);
-              onClose();
-            }}
-          >
-            Speichern
-          </button>
-        </>
-      }
-    >
-      <div className="grid2">
-        <label className="f">
-          Firmenname *
-          <input {...f('name')} autoFocus />
-        </label>
-        <label className="f">
-          Gewerk
-          <input {...f('trade')} placeholder="z.B. Baumeister, Elektro" />
-        </label>
-      </div>
-      <div className="grid2">
-        <label className="f">
-          Adresse
-          <input {...f('address')} />
-        </label>
-        <label className="f">
-          UID-Nr.
-          <input {...f('uid')} placeholder="ATU…" />
-        </label>
-      </div>
-      <div className="grid2">
-        <label className="f">
-          Telefon
-          <input {...f('phone')} />
-        </label>
-        <label className="f">
-          E-Mail
-          <input {...f('email')} onBlur={autoLook} />
-        </label>
-      </div>
-      <label className="f">
-        Webseite
-        <span className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
-          <input {...f('web')} placeholder="www.…" onBlur={autoLook} />
-          <button type="button" className="btn small" style={{ flex: 'none', minWidth: 0 }} disabled={look?.busy} onClick={() => fromWeb(false)} title="Adresse, Telefon, E-Mail und UID von der Homepage (Impressum) übernehmen">
-            <i className={'fa-solid ' + (look?.busy ? 'fa-spinner fa-spin' : 'fa-globe')} /> Von Homepage holen
-          </button>
-        </span>
-      </label>
-      {look?.msg && <div className={'small ' + (look.err ? 'notice' : 'muted')} style={{ margin: '-4px 0 8px' }}>{look.msg}</div>}
-      <div className="lookup">
-        <span className="small muted">Firmendaten nachschlagen:</span>
-        <a className="btn small" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${q}+site%3Afirmenabc.at`}>
-          FirmenABC
-        </a>
-        <a className="btn small" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${q}+site%3Afirmen.wko.at`}>
-          WKO Firmen A–Z
-        </a>
-        <a className="btn small" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${q}+Impressum`}>
-          Impressum
-        </a>
-        <button type="button" className="btn small" onClick={() => setPaste('')}>
-          <i className="fa-regular fa-paste" /> Text übernehmen
-        </button>
-      </div>
-      {paste !== null && (
-        <div className="paste-box">
-          <div className="small">Kontaktblock der Firmenseite (FirmenABC, WKO, Impressum …) markieren, kopieren und hier einfügen – Adresse, Telefon, E-Mail, UID und Webseite werden erkannt:</div>
-          <textarea rows={6} autoFocus value={paste} onChange={(e) => setPaste(e.target.value)} />
-          <div className="row" style={{ gap: 6 }}>
-            <button type="button" className="btn small primary" style={{ flex: 'none' }} disabled={!paste.trim()} onClick={takePaste}>
-              Übernehmen
-            </button>
-            <button type="button" className="btn small" style={{ flex: 'none' }} onClick={() => setPaste(null)}>
-              Abbrechen
-            </button>
-          </div>
-        </div>
-      )}
-    </Modal>
-  );
-}
+/** Bearbeiten einer Firma (alle Angaben) – Name bleibt für bestehende Aufrufe erhalten */
+export const CompanyForm = CompanyDetail;
 
 export function ContactForm({ value, onClose, onSaved }: { value: Partial<Contact>; onClose: () => void; onSaved?: (id: string) => void }) {
   const { companies } = useGlobal();
