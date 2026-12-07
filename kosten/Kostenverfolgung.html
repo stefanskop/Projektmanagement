@@ -3252,7 +3252,7 @@ const MKF_STATUS = {
 };
 const RE_STATUS = { erfasst: 'erfasst / in Prüfung', freigegeben: 'freigegeben', bezahlt: 'bezahlt' };
 const UST_SAETZE = [
-  { v: 20, l: '20 % (Normalsatz)' }, { v: 13, l: '13 %' }, { v: 10, l: '10 %' },
+  { v: 20, l: '20 % – Österreich (Normalsatz)' }, { v: 19, l: '19 % – Deutschland (Normalsatz)' }, { v: 13, l: '13 % – Österreich (ermäßigt)' }, { v: 10, l: '10 % – Österreich (ermäßigt)' }, { v: 7, l: '7 % – Deutschland (ermäßigt)' },
   { v: 0, l: '0 % – Reverse Charge (§ 19 Abs. 1a UStG) / steuerfrei' }
 ];
 
@@ -4298,7 +4298,7 @@ const UI = {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div class="${CL.CARD}">${sec(5, 'file-contract text-amber-600', 'Vorgaben für neue Aufträge &amp; Rechnungen', 'Vorschlagswerte – maßgeblich ist der jeweilige Vertrag; im Auftrag und in der Rechnung änderbar.')}
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-3 text-xs">
-          ${inp('ust', 'USt %', { pct: 1 })}${inp('nachlass', 'Nachlass %', { pct: 1 })}${inp('skonto', 'Skonto %', { pct: 1 })}${inp('dr', 'DR %', { pct: 1 })}${inp('hr', 'HR %', { pct: 1 })}
+          <div class="col-span-3 sm:col-span-6"><label class="${lab}">Umsatzsteuer (MWSt.) des Projekts</label><select onchange="ACT.setUst(this.value)" class="w-full rounded-lg border border-slate-300 px-3 py-2 bg-amber-50/30 font-semibold">${(UST_SAETZE.some(u => u.v === nz(m.ust)) ? UST_SAETZE : [{ v: nz(m.ust), l: fmtP(nz(m.ust)) + ' (eigener Satz)' }, ...UST_SAETZE]).map(u => `<option value="${u.v}" ${nz(m.ust) === u.v ? 'selected' : ''}>${u.l}</option>`).join('')}</select><div class="text-[11px] text-slate-500 mt-1">Vorgabe für neue Aufträge und Rechnungen; beim Ändern können bestehende Aufträge und noch nicht bezahlte Rechnungen mit umgestellt werden.</div></div>${inp('nachlass', 'Nachlass %', { pct: 1 })}${inp('skonto', 'Skonto %', { pct: 1 })}${inp('dr', 'DR %', { pct: 1 })}${inp('hr', 'HR %', { pct: 1 })}
           <div class="flex items-end"><button onclick="UI.st.cfgOpen=true;UI.show('rdbl')" class="text-[11px] text-skop-600 hover:underline text-left">Rechenstaffel &amp; Rücklass-Basis → RDBL-Konfigurator</button></div>
           ${inp('trPruef', 'TR Prüffrist')}${inp('trSkonto', 'TR Skontofrist')}${inp('trNetto', 'TR Zahlfrist')}${inp('srPruef', 'SR Prüffrist')}${inp('srSkonto', 'SR Skontofrist')}${inp('srNetto', 'SR Zahlfrist')}
         </div>
@@ -4954,6 +4954,18 @@ const ACT = {
     if (t === 'pct' || ['trPruef', 'trSkonto', 'trNetto', 'srPruef', 'srSkonto', 'srNetto'].includes(k)) v = r2(parseNum(v));
     P.meta[k] = v; commit('Stammdaten: ' + k + ' geändert', { silent: true });
   },
+  setUst(v) {
+    const neu = r2(parseNum(v)), alt = nz(P.meta.ust);
+    if (neu === alt) return;
+    P.meta.ust = neu;
+    const au = P.auftraege.filter(a => nz(a.ust) === alt), re = P.rechnungen.filter(r => r.status !== 'bezahlt' && nz(r.ust) === alt);
+    let msg = 'Umsatzsteuer: ' + fmtP(neu);
+    if ((au.length || re.length) && confirm(`Umsatzsteuer des Projekts auf ${fmtP(neu)} geändert.\n\nAuch bestehende Daten mit bisher ${fmtP(alt)} umstellen?\n• ${au.length} Aufträge / Kostenansätze\n• ${re.length} noch nicht bezahlte Rechnungen\n\nBezahlte Rechnungen und Positionen mit anderem Satz (z. B. 0 % Reverse Charge) bleiben unverändert.`)) {
+      au.forEach(a => a.ust = neu); re.forEach(r => r.ust = neu);
+      msg += ` (${au.length} Aufträge, ${re.length} Rechnungen umgestellt)`;
+    }
+    commit(msg);
+  },
   setSign(i, v) { P.meta.signLabels[i] = v; commit('Deckblatt-Feld geändert', { silent: true }); },
   setBuero(k, v) { STORE.buero[k] = v; persist(); UI.refresh(); },
   setBur(code, v) { const k = kbByCode(code); const nv = r2(parseNum(v)); if (k.bur === nv) return; const old = k.bur; k.bur = nv; commit(`B ur ${code}: ${fmt(old)} → ${fmt(nv)}`); },
@@ -5233,7 +5245,7 @@ function importGeminiV(s) {
     const isKA = nz(c.ha) === 0 && nz(c.ka) > 0;
     const id = uid('a'); idMap[c.anr] = id;
     p.auftraege.push({ id, art: isKA ? 'KA' : 'HA', anr: c.anr, kb: c.kb, titel: c.titel || '', gewerk: c.gewerk || '', firma: c.firma || '', adresse: String(c.adresse || '').replace(/,\s*/g, '\n'), uid: '', vertragsart: 'EP', datum: '',
-      betrag: isKA ? nz(c.ka) : nz(c.ha), kaOffen: isKA ? nz(c.ka) : 0, kaBezug: 0, nachlass: nz(c.nachlassPct), avb: nz(c.avbPct), skonto: nz(c.skontoPct), dr: nz(c.drPct), hr: nz(c.hrPct), ust: 20,
+      betrag: isKA ? nz(c.ka) : nz(c.ha), kaOffen: isKA ? nz(c.ka) : 0, kaBezug: 0, nachlass: nz(c.nachlassPct), avb: nz(c.avbPct), skonto: nz(c.skontoPct), dr: nz(c.drPct), hr: nz(c.hrPct), ust: nz(p.meta.ust ?? 20),
       trPruef: nz(c.trPruefTage), trSkonto: nz(c.trSkontoTage), trNetto: nz(c.trNettoTage), srPruef: nz(c.srPruefTage), srSkonto: nz(c.srSkontoTage), srNetto: nz(c.srNettoTage), sich: [],
       notiz: (!isKA && nz(c.ka)) ? `Vorversion: zusätzlicher KA ${fmt(c.ka)} – bitte prüfen` : '' });
   });
@@ -5250,7 +5262,7 @@ function importGeminiV(s) {
     const tpl = p.rdbl.find(t => t.id === i.templateId);
     const artT = !tpl ? art : (tpl.typ === 'ER' ? (art === 'RG' || tpl.id === 'TPL_REGIE' ? 'RG' : 'ER') : tpl.typ);
     p.rechnungen.push({ id: uid('r'), created: String(i.id).padStart(6, '0'), auftragId: aid, art: artT, templateId: tpl ? tpl.id : ART_TPL[art], bez: i.art, extNr: i.extNr, intNr: '', reDatum: deToIso(i.datum), eingang: deToIso(i.eingang || i.datum), pruefDatum: deToIso(i.pruefDatum),
-      status: 'freigegeben', betragAN: 0, leistung: nz(i.kumLeistung), nachlass: nz(i.nachlassPct), avb: nz(i.avbPct), zuordPct: nz(i.zuordPct), zuord: 0, zuordText: '', ust: nz(i.ustPct ?? 20), dr: nz(i.drPct), hr: nz(i.hrPct),
+      status: 'freigegeben', betragAN: 0, leistung: nz(i.kumLeistung), nachlass: nz(i.nachlassPct), avb: nz(i.avbPct), zuordPct: nz(i.zuordPct), zuord: 0, zuordText: '', ust: nz(i.ustPct ?? p.meta.ust ?? 20), dr: nz(i.drPct), hr: nz(i.hrPct),
       sich: nz(i.drSich) + nz(i.hrSich), skonto: nz(i.skontoPct), einbehalt: -nz(i.gegen), einbehaltText: '', bisherManuell: null, pruefTage: nz(i.pruefTage), skontoTage: nz(i.skontoTage), nettoTage: nz(i.nettoTage), bemerkung: '', zahlungen: [] });
   });
   p.log.unshift({ ts: new Date().toISOString(), user: '', text: 'Aus Projektdatei der Vorversion übernommen – Budgetabrufe, Umbuchungen und Overrides bitte prüfen' });
@@ -5709,13 +5721,13 @@ const COOR = {
         let L = s.v; if (art === 'TR' || art === 'SR') { kum = r2(kum + s.v); L = kum; }
         seq++;
         p.rechnungen.push({ id: uid('r'), created: String(seq).padStart(6, '0'), imp: true, auftragId: a.id, art, templateId: ART_TPL[art], bez: s.t, extNr: s.nr, intNr: '', reDatum: '', eingang: '', pruefDatum: '', status: 'bezahlt',
-          betragAN: 0, leistung: L, nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: 20, dr: 0, hr: 0, sich: 0, skonto: nz(a.skonto), einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0,
+          betragAN: 0, leistung: L, nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: nz(a.ust ?? 20), dr: 0, hr: 0, sich: 0, skonto: nz(a.skonto), einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0,
           bemerkung: 'Aus COOR übernommen: Betrag = Leistungszuwachs netto lt. COOR. Datum, Abzüge, Rücklässe und Zahlungen nicht übernommen.', zahlungen: [] });
       });
       if (!invs.length && nz(v.re)) {
         seq++;
         p.rechnungen.push({ id: uid('r'), created: String(seq).padStart(6, '0'), imp: true, auftragId: a.id, art: 'ER', bez: 'Abrechnungsstand lt. COOR (ohne Einzelrechnungen)', extNr: '', intNr: '', reDatum: '', eingang: '', pruefDatum: '', status: 'bezahlt',
-          betragAN: 0, leistung: nz(v.re), nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: 20, dr: 0, hr: 0, sich: 0, skonto: 0, einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0, bemerkung: 'Sammelwert aus COOR-Import', zahlungen: [] });
+          betragAN: 0, leistung: nz(v.re), nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: nz(a.ust ?? 20), dr: 0, hr: 0, sich: 0, skonto: 0, einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0, bemerkung: 'Sammelwert aus COOR-Import', zahlungen: [] });
       }
       // Plausibilität der Datei selbst
       if (v.as !== null && Math.abs(nz(v.ha) + nz(v.za) - nz(v.as)) > 0.01) chk.push({ ref: a.anr, text: `${a.titel}: in der Datei AS ${fmt(v.as)} ≠ HA ${fmt(v.ha)} + ZA ${fmt(v.za)} (Differenz ${fmtS(nz(v.as) - nz(v.ha) - nz(v.za))})` });
@@ -5761,7 +5773,7 @@ const COOR = {
         const avbM = /(\d+(?:[.,]\d+)?)\s*%?\s*AVB/i.exec(anm); const avb = /kein\s+AVB/i.test(anm) ? 0 : (avbM ? parseNum(avbM[1]) : 0);
         const gw = curGw && gewerkKey(curGw) === a ? curGw : a;
         const au = { id: uid('a'), created: new Date().toISOString(), art: isKA ? 'KA' : 'HA', anr, kb: curKB, titel, gewerk: gw || a, firma: isKA ? '' : firma, adresse: '', uid: '', vertragsart: 'EP', datum: '',
-          betrag: isKA ? nz(v.ka) : nz(v.ha), kaOffen: isKA ? nz(v.ka) : 0, kaBezug: 0, nachlass: 0, avb, skonto: sk, dr: m.dr, hr: m.hr, ust: 20,
+          betrag: isKA ? nz(v.ka) : nz(v.ha), kaOffen: isKA ? nz(v.ka) : 0, kaBezug: 0, nachlass: 0, avb, skonto: sk, dr: m.dr, hr: m.hr, ust: nz(m.ust ?? 20),
           trPruef: m.trPruef, trSkonto: m.trSkonto, trNetto: m.trNetto, srPruef: m.srPruef, srSkonto: m.srSkonto, srNetto: m.srNetto, sich: [], abrufe: [],
           notiz: [anm, isKA && firma ? 'Budgetträger: ' + firma : ''].filter(Boolean).join(' · '), coor: v, coorZeile: r };
         // Kostenteilung
@@ -8256,7 +8268,7 @@ const COOR2 = {
         betrag: x.art === 'KA' ? x.ka : x.ha, kaOffen: x.art === 'KA' ? x.ka : 0 };
       if (a) { Object.assign(a, base); if (x.anm && !(a.notiz || '').includes(x.anm)) a.notiz = [a.notiz, x.anm].filter(Boolean).join(' · '); rep.upd.au++; }
       else {
-        a = Object.assign({ id: uid('a'), created: new Date().toISOString(), adresse: '', uid: '', vertragsart: 'EP', kaBezug: 0, nachlass: 0, avb: 0, skonto: m.skonto, dr: m.dr, hr: m.hr, ust: 20,
+        a = Object.assign({ id: uid('a'), created: new Date().toISOString(), adresse: '', uid: '', vertragsart: 'EP', kaBezug: 0, nachlass: 0, avb: 0, skonto: m.skonto, dr: m.dr, hr: m.hr, ust: nz(m.ust ?? 20),
           trPruef: m.trPruef, trSkonto: m.trSkonto, trNetto: m.trNetto, srPruef: m.srPruef, srSkonto: m.srSkonto, srNetto: m.srNetto, sich: [], abrufe: [], notiz: [x.art === 'KA' && x.firma ? 'Budgetträger: ' + x.firma : '', x.anm].filter(Boolean).join(' · '), autoReserve: false }, base);
         p.auftraege.push(a); rep.neu.au++;
       }
@@ -8277,7 +8289,7 @@ const COOR2 = {
         seq++;
         const r = { id: prev ? prev.id : uid('r'), created: String(seq).padStart(6, '0'), imp: true, coorNr: i.nr, auftragId: a.id, art: i.art, templateId: ART_TPL[i.art] || 'TPL_TR', zuordPct: 0,
           bez: i.bez || (i.n ? `${i.n}. ${(RE_ARTEN[i.art] || {}).name || 'Rechnung'}` : 'Rechnung'), extNr: ext || '', intNr: i.nr || '', reDatum: X.datum || '', eingang: X.datum || '', pruefDatum: '', status: 'bezahlt',
-          betragAN: L, leistung: L, nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: 20, dr: 0, hr: 0, sich: 0, skonto: 0, einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0, zahlungen: [],
+          betragAN: L, leistung: L, nachlass: 0, avb: 0, zuord: 0, zuordText: '', ust: nz(a.ust ?? 20), dr: 0, hr: 0, sich: 0, skonto: 0, einbehalt: 0, einbehaltText: '', bisherManuell: null, pruefTage: 0, skontoTage: 0, nettoTage: 0, zahlungen: [],
           coor: X.nr ? { brutto: X.brutto, status: X.status, zz: X.zz, art: X.art } : null,
           bemerkung: i.sammel ? 'Sammelwert lt. COOR (Leistungsstand abgerechnet).' : `Aus COOR übernommen: Leistungszuwachs netto ${fmt(i.inc)} €${X.brutto ? `, Zahlungsanspruch brutto ${fmt(X.brutto)} €` : ''}${X.status ? `, Status „${X.status}“` : ''}${X.zz ? `, Zahlungsziel Skonto ${dDe(X.zz)}` : ''}.` };
         p.rechnungen.push(r); if (prev) rep.upd.re++; else rep.neu.re++;
