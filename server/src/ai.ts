@@ -6,7 +6,7 @@ import { authenticate, requireAdmin } from './auth';
 import { getServerSetting, setServerSetting } from './db';
 
 export type Provider = 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'custom';
-interface AiConfig {
+export interface AiConfig {
   enabled: boolean;
   provider: Provider;
   /** API-Schlüssel je Anbieter (nur auf der NAS) */
@@ -20,7 +20,7 @@ interface AiConfig {
   activatedBy?: string;
 }
 const DEFAULT: AiConfig = { enabled: false, provider: 'anthropic', keys: {}, models: { anthropic: 'claude-opus-5-5' }, effort: 'low' };
-const cfg = (): AiConfig => {
+export const cfg = (): AiConfig => {
   const raw = getServerSetting<any>('ai', {});
   const c: AiConfig = { ...DEFAULT, ...raw, keys: { ...(raw.keys || {}) }, models: { ...DEFAULT.models, ...(raw.models || {}) } };
   // ältere Einstellungen (nur Anthropic)
@@ -37,9 +37,9 @@ export const PROVIDERS: Record<Provider, { name: string; keyRe?: RegExp; keyHint
   mistral: { name: 'Mistral (EU)', keyRe: /^[\w.-]{20,}$/, keyHint: 'console.mistral.ai → API Keys' },
   custom: { name: 'Eigener Server (OpenAI-kompatibel)', keyHint: 'je nach Server, ggf. leer' },
 };
-const hasKey = (c: AiConfig) => (c.provider === 'custom' ? !!c.baseUrl : !!c.keys[c.provider]);
+export const hasKey = (c: AiConfig) => (c.provider === 'custom' ? !!c.baseUrl : !!c.keys[c.provider]);
 
-async function http(url: string, init: RequestInit & { timeoutMs?: number }) {
+export async function http(url: string, init: RequestInit & { timeoutMs?: number }) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), init.timeoutMs || 120_000);
   try {
@@ -61,7 +61,7 @@ async function http(url: string, init: RequestInit & { timeoutMs?: number }) {
   }
 }
 /** Google akzeptiert je nach Schlüsseltyp (AIza… / AQ.…) unterschiedliche Übergabe */
-async function gemini(path: string, key: string, init: RequestInit & { timeoutMs?: number } = {}) {
+export async function gemini(path: string, key: string, init: RequestInit & { timeoutMs?: number } = {}) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/' + path;
   const h = { ...(init.headers as any) };
   const tries: [string, Record<string, string>][] = [
@@ -80,7 +80,7 @@ async function gemini(path: string, key: string, init: RequestInit & { timeoutMs
   }
   throw err;
 }
-const openaiBase = (c: AiConfig) => (c.provider === 'openai' ? 'https://api.openai.com/v1' : c.provider === 'mistral' ? 'https://api.mistral.ai/v1' : (c.baseUrl || '').replace(/\/+$/, ''));
+export const openaiBase = (c: AiConfig) => (c.provider === 'openai' ? 'https://api.openai.com/v1' : c.provider === 'mistral' ? 'https://api.mistral.ai/v1' : (c.baseUrl || '').replace(/\/+$/, ''));
 
 /** verfügbare Modelle beim Anbieter abfragen */
 async function listModels(c: AiConfig): Promise<string[]> {

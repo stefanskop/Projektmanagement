@@ -44,6 +44,16 @@ Die Kostenverfolgung (ÖNORM B 1801-1: Budget, Aufträge, Nachträge, Rechnungen
 - **Gleichzeitige Änderung** am selben Projekt auf zwei Geräten: Das Programm fragt nach. Zur Wahl stehen „Beide behalten“ (eigener Stand als Kopie), „Stand vom Server übernehmen“ (eigener Stand wird vorher als .json heruntergeladen) und „Meinen Stand übertragen“.
 - Am Server bleiben die **letzten fünf Stände** jedes Projekts erhalten (Statusanzeige → Frühere Stände → Als Kopie öffnen).
 - **Zugriff:** Administratoren sehen alle Projekte. Mitarbeiter sehen ihre eigenen und die für sie freigegebenen (Statusanzeige → Freigabe).
+
+### KI-Rechnungsprüfung (05 Rechnungen › 02 Rechnungsprüfung)
+
+Ist die KI unter Einstellungen → KI aktiviert, arbeitet sie in der Rechnungsprüfung automatisch mit (`kosten/kosten-ki.js`, Server: `server/src/airechnung.ts`):
+
+- **Beim Einlesen** einer Rechnung (PDF, Scan, Foto) liest die KI Rechnungskopf und Positionen mit und prüft die formalen Merkmale nach § 11 UStG (UID, Reverse Charge usw.). Das Ergebnis wird mit der bisherigen Textauswertung abgeglichen: Fehlendes wird ergänzt, bei Scans gilt der KI-Wert, bei PDFs mit Textebene die Textauswertung. Abweichungen werden in der Karte „KI-Prüfung“ angezeigt. Reine Beilagen (Aufmaß, Regieberichte, Lieferscheine) liest weiterhin nur die Textauswertung.
+- **Nach der rechnerischen Prüfung** (unverändert im Browser) bewertet die KI die Abweichungen (Kurztexte, Doppelverrechnung, Zuordnung zu Nachträgen) und formuliert einen Prüfvermerk vor, der beim Buchen als Bemerkung übernommen wird (abschaltbar).
+- „Mit KI neu lesen“ liest die gespeicherten Originale erneut. In jedem Browser lässt sich die KI über das Häkchen in der Karte ausschalten.
+- Anthropic, OpenAI und Gemini bekommen die Datei selbst. Mistral und eigene Server bekommen den im Browser erkannten Text.
+- Die Rechnungsunterlagen werden dafür an den eingestellten KI-Anbieter übertragen. Buchen und Freigabe bleiben Aufgabe der Prüferin oder des Prüfers.
 - Bereits vorhandene Projekte aus der bisherigen Einzeldatei: Diese im Browser über „Projekt laden (.json)“ öffnen. Sie werden danach automatisch auf die NAS übertragen. Das Beispielprojekt bleibt nur im Browser.
 
 **Neue Version der Kostenverfolgung einspielen:** `kosten/Kostenverfolgung.html` durch die neue Datei ersetzen und auf `main` hochladen. Das Abgleich-Skript `kosten/kosten-sync.js` wird beim Bauen automatisch eingebunden, die HTML-Datei selbst muss dafür nicht angepasst werden. Voraussetzung ist, dass die globalen Funktionen `boot`, `loadStore`, `persist`, `normalizeProject` und die Objekte `STORE`, `P`, `START`, `PRJ`, `RPS`, `UI` und `IO` erhalten bleiben.
