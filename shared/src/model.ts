@@ -312,6 +312,45 @@ export interface Plan extends BaseRecord {
   mime: string;
   /** ältere Indexstände */
   versions: PlanVersion[];
+  /** zugehörige CAD-Dateien (DWG/DXF …) */
+  cadFiles?: PlanAttachment[];
+  /** Plannotizen */
+  notes?: PlanNote[];
+  /** Zeichnungen im Plan (je Indexstand über fileId) */
+  shapes?: PlanShape[];
+}
+
+export interface PlanAttachment {
+  fileId: string;
+  name: string;
+  uploadedAt: string;
+  uploadedBy?: string;
+}
+
+export interface PlanNote {
+  id: string;
+  text: string;
+  at: string;
+  by?: string;
+}
+
+export type PlanShapeKind = 'free' | 'line' | 'arrow' | 'rect' | 'ellipse' | 'cloud' | 'text';
+
+/** Zeichnung im Plan; Koordinaten relativ zur Seite (0..1) */
+export interface PlanShape {
+  id: string;
+  /** Datei des Indexstands, auf dem gezeichnet wurde */
+  fileId: string;
+  page: number;
+  kind: PlanShapeKind;
+  /** Punkte x1,y1,x2,y2 … */
+  pts: number[];
+  color: string;
+  /** Strichstärke relativ zur Seitenbreite (‰) */
+  width: number;
+  text?: string;
+  at?: string;
+  by?: string;
 }
 
 export interface Entry extends BaseRecord {
@@ -334,6 +373,10 @@ export interface FileMeta extends BaseRecord {
   /** Skizzen-Overlay (Phase 2) */
   sketch?: any;
   uploaded?: boolean;
+  /** Herkunft: 'galerie' = direkt in Fotos & Anhänge hochgeladen, 'suche' = versendetes Suchergebnis */
+  origin?: 'galerie' | 'suche' | null;
+  /** Aufnahme-/Ablagedatum (ISO), sonst createdAt */
+  date?: string | null;
 }
 
 // ---- Terminplan ----
@@ -367,6 +410,8 @@ export interface Schedule extends BaseRecord {
   note?: string;
   /** Darstellung (Schrift, Farben, Beschriftung) */
   display?: Partial<ScheduleDisplay> | null;
+  /** Vorgaben für den PDF-Kopf */
+  pdfHead?: { title?: string; description?: string; showAddress?: boolean; showPeriod?: boolean; compact?: boolean } | null;
 }
 
 export interface ScheduleDisplay {
@@ -438,6 +483,8 @@ export interface Task extends BaseRecord {
   fields?: Record<string, string>;
   msUid?: string;
   style?: TaskStyle | null;
+  /** Gewerk (leer = Gewerk der Firma) */
+  trade?: string | null;
 }
 
 export type AnyRecord = Settings | Company | Contact | Project | Protocol | Item | Entry | FileMeta | Plan | Schedule | Task;

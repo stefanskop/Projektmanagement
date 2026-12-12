@@ -113,7 +113,7 @@ export function normalize<T extends AnyRecord>(r: T): T {
     case 'company':
       return fill(r, { name: '' }) as T;
     case 'plan':
-      return fill(r, { folder: '', name: '', index: '', scale: '', keywords: '', location: '', active: true, mime: 'application/pdf', versions: [] }) as T;
+      return fill(r, { folder: '', name: '', index: '', scale: '', keywords: '', location: '', active: true, mime: 'application/pdf', versions: [], cadFiles: [], notes: [], shapes: [] }) as T;
     case 'file':
       return fill(r, { name: '', mime: '', size: 0 }) as T;
     case 'schedule': {
