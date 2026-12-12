@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate } from 'react-router-dom';
-import { save, remove } from '../db';
+import { save, remove, getRec } from '../db';
 import { api } from '../api';
 import { waitUploaded } from '../sync';
 import { useProjectData, useGlobal, useSettings, addFile, blobToDataUrl, useFileUrl } from '../data';
 import { generateProtocolPdf } from '../pdfgen';
-import { Modal, LazyInput, LazyTextarea, DateInput } from '../components/ui';
+import { Modal, LazyInput, LazyTextarea, DateInput, ListSelect, ContactSelect } from '../components/ui';
+import { fetchWeather } from '../weather';
 import { SyncBadge, useUser } from '../App';
 import {
   fmtDate,
@@ -25,6 +26,9 @@ import {
   type Entry,
   type GroupBy,
   type FileMeta,
+  type ItemDefaults,
+  type ItemStatus,
+  type ProtocolMode,
 } from '../../../shared/src/index';
 
 type D = ReturnType<typeof useProjectData>;
@@ -60,7 +64,9 @@ export function AdoptDialog({ d, protocol, onClose }: { d: D; protocol: Protocol
             className="btn primary"
             disabled={!sel.length}
             onClick={async () => {
-              await save<Protocol>('protocol', protocol.id, { itemIds: [...protocol.itemIds, ...sel] });
+              // Unterpunkte der gewählten Punkte gleich mitnehmen
+              const kids = d.items.filter((i) => !i.deleted && i.parentId && sel.includes(i.parentId) && !sel.includes(i.id) && !protocol.itemIds.includes(i.id) && (!onlyOpen || i.status !== 'erledigt'));
+              await save<Protocol>('protocol', protocol.id, { itemIds: [...protocol.itemIds, ...sel, ...kids.map((i) => i.id)] });
               onClose();
             }}
           >
@@ -171,9 +177,40 @@ export function AttendeesTab({ d, protocol, locked }: { d: D; protocol: Protocol
 }
 
 // ---------------------------------------------------------------- Kopfdaten
-export function HeadTab({ protocol, locked }: { protocol: Protocol; locked: boolean }) {
+/** Schnellwahl für den Besprechungsort */
+export function PlaceButtons({ d, disabled, onPick }: { d: D; disabled?: boolean; onPick: (v: string) => void }) {
+  const settings = useSettings();
+  const opts = [
+    ['Projektadresse', d.project?.address || ''],
+    ['Büro', [settings.companyName, settings.companyAddress].filter(Boolean).join(', ')],
+    ['Online', 'Online-Besprechung'],
+  ].filter(([, v]) => v);
+  if (disabled) return null;
+  return (
+    <span className="place-btns">
+      {opts.map(([l, v]) => (
+        <button key={l} type="button" className="btn small ghost" title={v} onClick={() => onPick(v)}>
+          {l}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+export function HeadTab({ d, protocol, locked }: { d: D; protocol: Protocol; locked: boolean }) {
   const settings = useSettings();
   const set = (patch: Partial<Protocol>) => save<Protocol>('protocol', protocol.id, patch);
+  const [wBusy, setWBusy] = useState(false);
+  const getWeather = async () => {
+    setWBusy(true);
+    try {
+      set({ weather: await fetchWeather(d.project?.address || '', protocol.date) });
+    } catch (e: any) {
+      alert(e.message || String(e));
+    } finally {
+      setWBusy(false);
+    }
+  };
   return (
     <div className="card">
       <label className="f">
@@ -195,8 +232,27 @@ export function HeadTab({ protocol, locked }: { protocol: Protocol; locked: bool
         </label>
       </div>
       <label className="f">
-        Ort
+        <span className="tb-row">
+          Ort <PlaceButtons d={d} disabled={locked} onPick={(v) => set({ location: v })} />
+        </span>
         <LazyInput disabled={locked} value={protocol.location} onSave={(v) => set({ location: v })} />
+      </label>
+      <label className="f">
+        <span className="tb-row">
+          Wetter
+          {!locked && (
+            <button type="button" className="btn small ghost" disabled={wBusy} onClick={getWeather} title="Wetter für Projektort und Protokolldatum abrufen">
+              <i className="fa-solid fa-cloud-sun" /> {wBusy ? 'wird abgerufen …' : protocol.weather ? 'neu abrufen' : 'abrufen'}
+            </button>
+          )}
+          {protocol.weather?.place && <span className="muted small">{protocol.weather.place}</span>}
+        </span>
+        <LazyInput
+          disabled={locked}
+          value={protocol.weather?.text || ''}
+          placeholder="z.B. sonnig, 4 bis 12 °C"
+          onSave={(v) => set({ weather: v.trim() ? { ...(protocol.weather || {}), text: v.trim() } : null })}
+        />
       </label>
       <label className="f">
         Starttext (optional, erscheint vor den Punkten)
@@ -206,6 +262,7 @@ export function HeadTab({ protocol, locked }: { protocol: Protocol; locked: bool
         Endtext
         <LazyTextarea disabled={locked} value={protocol.endText ?? settings.endText} onSave={(v) => set({ endText: v === settings.endText ? null : v })} />
       </label>
+      <PostalSection d={d} protocol={protocol} locked={locked} />
       {(protocol.sourceFileId || !!protocol.sentFileIds?.length) && (
         <div style={{ marginBottom: 10 }}>
           <div className="f-label">Archiv</div>
@@ -215,10 +272,146 @@ export function HeadTab({ protocol, locked }: { protocol: Protocol; locked: bool
           ))}
         </div>
       )}
-      <label className="check">
-        <input type="checkbox" disabled={locked} checked={protocol.mode === 'fortlaufend'} onChange={(e) => set({ mode: e.target.checked ? 'fortlaufend' : 'standard' })} />
-        Fortlaufendes Protokoll (nach Abschluss gesperrt)
+      <label className="f" style={{ maxWidth: 360 }}>
+        Protokollform
+        <select disabled={locked} value={protocol.mode} onChange={(e) => set({ mode: e.target.value as ProtocolMode })}>
+          <option value="fortlaufend">Fortlaufend (nach Abschluss gesperrt)</option>
+          <option value="standard">Standard (frei bearbeitbar)</option>
+          <option value="kurz">Kurz – Checkliste / To-do</option>
+        </select>
       </label>
+    </div>
+  );
+}
+
+/** Empfänger, die das Protokoll per Post erhalten – ihre Anschrift steht im PDF */
+function PostalSection({ d, protocol, locked }: { d: D; protocol: Protocol; locked: boolean }) {
+  const { contactMap, companyMap, contacts } = useGlobal();
+  const ids = protocol.postalIds || [];
+  const set = (postalIds: string[]) => save<Protocol>('protocol', protocol.id, { postalIds });
+  const pool = [...new Set([...d.project!.participants.map((p) => p.contactId), ...protocol.attendees.map((a) => a.contactId)])].filter((id) => !ids.includes(id) && contactMap.get(id));
+  const addrOf = (id: string) => {
+    const co = companyMap.get(contactMap.get(id)?.companyId || '');
+    return co ? [co.street, [co.zip, co.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || co.address || '' : '';
+  };
+  return (
+    <div className="f">
+      <div className="f-label">Empfänger für Postversand (Anschrift wird im PDF angeführt)</div>
+      {!!ids.length && (
+        <div className="postal-list">
+          {ids.map((id) => {
+            const c = contactMap.get(id);
+            const a = addrOf(id);
+            return (
+              <div key={id} className="postal-row">
+                <span>
+                  <b>{contactName(c)}</b> <span className="muted small">{c?.companyId && companyMap.get(c.companyId)?.name}</span>
+                  <br />
+                  <span className={'small' + (a ? ' muted' : ' warn')}>{a || 'keine Anschrift bei der Firma hinterlegt'}</span>
+                </span>
+                {!locked && (
+                  <button className="btn small ghost danger" onClick={() => set(ids.filter((x) => x !== id))}>
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {!locked && (
+        <ContactSelect value={null} contacts={contacts} companies={companyMap} onlyIds={pool} placeholder="+ Empfänger hinzufügen…" onChange={(v) => v && set([...ids, v])} />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Standardwerte für neue Punkte
+export function DefaultsTab({ d, protocol, locked }: { d: D; protocol: Protocol; locked: boolean }) {
+  const settings = useSettings();
+  const { contacts, companies, companyMap } = useGlobal();
+  const lists = projectLists(d.project!, settings);
+  const dv: ItemDefaults = protocol.itemDefaults || {};
+  // frisch lesen, damit kurz hintereinander geänderte Felder sich nicht überschreiben
+  const set = async (patch: Partial<ItemDefaults>) => {
+    const cur = (await getRec<Protocol>(protocol.id))?.itemDefaults || {};
+    await save<Protocol>('protocol', protocol.id, { itemDefaults: { ...cur, ...patch } });
+  };
+  const responsibleIds = dv.companyId ? contacts.filter((c) => c.companyId === dv.companyId).map((c) => c.id) : d.project!.participants.map((p) => p.contactId);
+  return (
+    <div className="card">
+      <div className="muted small" style={{ marginBottom: 8 }}>
+        Diese Werte werden bei jedem neuen Punkt in diesem Protokoll vorbelegt. Leere Felder übernehmen wie bisher die Werte des zuletzt gewählten Punktes. Folgeprotokolle übernehmen die Vorgaben.
+      </div>
+      <div className="fields">
+        <label className="f">
+          Firma
+          <select disabled={locked} value={dv.companyId || ''} onChange={(e) => set({ companyId: e.target.value || null, responsibleId: null })}>
+            <option value="">– keine Vorgabe –</option>
+            {[...companies]
+              .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
+        </label>
+        <label className="f">
+          Zuständig
+          <ContactSelect value={dv.responsibleId || null} contacts={contacts} companies={companyMap} onlyIds={responsibleIds} onChange={(v) => set({ responsibleId: v })} />
+        </label>
+        <label className="f">
+          Typ
+          <ListSelect value={dv.itemType || ''} options={lists.itemTypes} onChange={(v) => set({ itemType: v || null })} />
+        </label>
+        <label className="f">
+          Gewerk
+          <ListSelect value={dv.trade || ''} options={lists.trades} onChange={(v) => set({ trade: v || null })} />
+        </label>
+        <label className="f">
+          Zusatzfeld
+          <ListSelect value={dv.category || ''} options={lists.categories} onChange={(v) => set({ category: v || null })} />
+        </label>
+        <label className="f">
+          Lage
+          <LazyInput disabled={locked} value={dv.location || ''} onSave={(v) => set({ location: v.trim() || null })} />
+        </label>
+        <label className="f">
+          Status
+          <select disabled={locked} value={dv.status || ''} onChange={(e) => set({ status: (e.target.value || null) as ItemStatus | null })}>
+            <option value="">– wie Protokollart –</option>
+            <option value="info">Info</option>
+            <option value="offen">Offen</option>
+          </select>
+        </label>
+        <label className="f">
+          Priorität
+          <select disabled={locked} value={dv.priority || ''} onChange={(e) => set({ priority: (e.target.value || null) as 'normal' | 'hoch' | null })}>
+            <option value="">– keine Vorgabe –</option>
+            <option value="normal">normal</option>
+            <option value="hoch">hoch</option>
+          </select>
+        </label>
+        <label className="f">
+          Fällig nach … Tagen
+          <LazyInput
+            disabled={locked}
+            inputMode="numeric"
+            value={dv.dueDays != null ? String(dv.dueDays) : ''}
+            placeholder="z.B. 14"
+            onSave={(v) => {
+              const n = parseInt(v, 10);
+              set({ dueDays: v.trim() && !isNaN(n) ? n : null });
+            }}
+          />
+        </label>
+      </div>
+      {!locked && (
+        <button className="btn small" onClick={() => save<Protocol>('protocol', protocol.id, { itemDefaults: null })}>
+          Vorgaben leeren
+        </button>
+      )}
     </div>
   );
 }
@@ -246,7 +439,9 @@ export function NextMeetingTab({ d, protocol, locked }: { d: D; protocol: Protoc
         </label>
       </div>
       <label className="f">
-        Ort
+        <span className="tb-row">
+          Ort <PlaceButtons d={d} disabled={locked} onPick={(v) => set({ location: v })} />
+        </span>
         <LazyInput disabled={locked} value={nm.location} onSave={(v) => set({ location: v })} />
       </label>
       <label className="f">

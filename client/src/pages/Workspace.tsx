@@ -14,7 +14,8 @@ import { SketchEditor } from '../components/Sketch';
 import { ProjectTabs } from '../components/ProjectTabs';
 import { CopyProtocolDialog, deleteProtocol } from '../components/ProtocolCopy';
 import { PlanViewer } from '../components/PlanViewer';
-import { AttendeesTab, HeadTab, NextMeetingTab, SendDialog, AdoptDialog } from './Protocol';
+import { AttendeesTab, HeadTab, NextMeetingTab, SendDialog, AdoptDialog, DefaultsTab } from './Protocol';
+import { ItemTransferDialog } from '../components/ItemTransfer';
 import {
   fmtDate,
   todayIso,
@@ -39,6 +40,11 @@ import {
   isOpenStatus,
   STATUS_LABEL,
   richTextToPlain,
+  isSubItem,
+  nextSubCode,
+  addDays,
+  MODE_LABEL,
+  type Company,
 } from '../../../shared/src/index';
 
 type D = ReturnType<typeof useProjectData>;
@@ -195,30 +201,56 @@ export function Workspace() {
     }
   };
 
-  const newItem = async () => {
+  const newItem = async (opts: { parentId?: string; title?: string } = {}) => {
     if (!protocol || locked || !lists) return;
+    const parent = opts.parentId ? d.itemMap.get(opts.parentId) : undefined;
     const seq = nextItemSeq(protocol, d.items);
     const cur = itemId ? d.itemMap.get(itemId) : undefined;
     const isDefectType = !!settings.protocolTypes.find((t) => t.key === protocol.typeKey)?.defects;
-    const cat = cur?.category || lists.categories[0];
+    const dv = protocol.itemDefaults || {};
+    const cat = dv.category || cur?.category || lists.categories[0];
+    const base: Partial<Item> = parent
+      ? {
+          companyId: parent.companyId ?? null,
+          responsibleId: parent.responsibleId ?? null,
+          category: parent.category,
+          itemType: parent.itemType,
+          trade: parent.trade,
+          location: parent.location,
+          dueTo: parent.dueTo ?? null,
+          defect: parent.defect,
+          defectType: parent.defectType,
+          status: parent.status === 'erledigt' ? 'offen' : parent.status,
+        }
+      : {
+          category: cat,
+          itemType: dv.itemType || cur?.itemType || cat,
+          ...(dv.companyId ? { companyId: dv.companyId, responsibleId: dv.responsibleId ?? null } : {}),
+          ...(dv.trade ? { trade: dv.trade } : {}),
+          ...(dv.location ? { location: dv.location } : {}),
+          ...(dv.dueDays != null ? { dueTo: addDays(protocol.date, dv.dueDays) } : {}),
+          ...(isDefectType ? { defect: true, defectType: settings.defectTypes[0], location: dv.location || cur?.location } : {}),
+        };
+    const status = base.status || dv.status || (isDefectType || protocol.mode === 'kurz' ? 'offen' : 'info');
     const id = await save<Item>(
       'item',
       null,
       {
         originProtocolId: protocol.id,
-        code: itemCode(protocol.code, seq),
-        title: '',
-        status: isDefectType ? 'offen' : 'info',
-        priority: 'normal',
+        code: parent ? nextSubCode(parent, d.items) : itemCode(protocol.code, seq),
+        title: opts.title || '',
+        priority: (!parent && dv.priority) || 'normal',
         observerIds: [],
-        category: cat,
-        itemType: cur?.itemType || cat,
-        ...(isDefectType ? { defect: true, defectType: settings.defectTypes[0], location: cur?.location } : {}),
+        ...base,
+        status,
+        parentId: parent?.id ?? null,
       },
       protocol.projectId,
     );
     await save<Entry>('entry', null, { itemId: id, protocolId: protocol.id, date: protocol.date, text: null, addendum: false, fileIds: [] }, protocol.projectId);
-    await save<Protocol>('protocol', protocol.id, { itemIds: [...protocol.itemIds, id] });
+    const fresh = (await getRec<Protocol>(protocol.id)) || protocol;
+    await save<Protocol>('protocol', protocol.id, { itemIds: [...fresh.itemIds, id] });
+    if (opts.title) return;
     select({ p: protocol.id, i: id });
     setTimeout(() => document.querySelector<HTMLInputElement>('.detail .kurztext input')?.focus(), 200);
   };
@@ -271,7 +303,7 @@ export function Workspace() {
             {lists?.protocolTypes.map((t) => (
               <button key={t.key} className={'type-row' + (typeKey === t.key ? ' on' : '')} onClick={() => select({ art: t.key, p: null, i: null })}>
                 <span className="tmeta">
-                  <span className="pfx">{t.prefix}</span> {t.mode === 'fortlaufend' ? 'Fortlaufend' : 'Standard'}
+                  <span className="pfx">{t.prefix}</span> {MODE_LABEL[t.mode] || t.mode}
                 </span>
                 <span className="tname">{t.name}</span>
                 <span className="cnt">{counts.get(t.key) || 0}</span>
@@ -346,7 +378,7 @@ export function Workspace() {
                       </span>
                     )}
                     <span className="pfx">{p.code}</span>
-                    <span className="muted small">{p.mode === 'fortlaufend' ? 'Fortlaufend' : 'Standard'}</span>
+                    <span className="muted small">{MODE_LABEL[p.mode] || p.mode}</span>
                   </div>
                   <div className="pc-title">{p.title || typeName(p.typeKey)}</div>
                   <div className="pc-meta">
@@ -374,12 +406,34 @@ export function Workspace() {
         </div>
 
         {/* Spalte 3: Punkte */}
-        <ItemsColumn d={d} protocol={protocol} locked={locked} itemId={itemId} onSelect={(i) => select({ p: protocol?.id || null, i })} onNew={newItem} onAdopt={() => setDialog('uebernehmen')} protocols={protocols} onProtocol={(id) => select({ p: id, i: null })} />
+        <ItemsColumn
+          d={d}
+          protocol={protocol}
+          locked={locked}
+          itemId={itemId}
+          onSelect={(i) => select({ p: protocol?.id || null, i })}
+          onNew={(o) => newItem(o)}
+          onAdopt={() => setDialog('uebernehmen')}
+          protocols={protocols}
+          onProtocol={(id) => select({ p: id, i: null })}
+          onTransferred={(tpid, prid, art) => (tpid === project.id ? select({ art: typeKey ? art : null, p: prid, i: null }) : nav(`/p/${tpid}?art=${art}&p=${prid}`))}
+        />
 
         {/* Spalte 4: Bearbeitung */}
         <div className="ws-col col-detail">
           {protocol && itemId && d.itemMap.get(itemId) ? (
-            <ItemDetail key={itemId} d={d} protocol={protocol} item={d.itemMap.get(itemId)!} locked={locked} onBack={() => select({ i: null })} onRemoved={() => select({ i: null })} />
+            <ItemDetail
+              key={itemId}
+              d={d}
+              protocol={protocol}
+              item={d.itemMap.get(itemId)!}
+              locked={locked}
+              onBack={() => select({ i: null })}
+              onRemoved={() => select({ i: null })}
+              onOpen={(i) => select({ p: protocol.id, i })}
+              onNewSub={(parentId) => newItem({ parentId })}
+              onTransferred={(tpid, prid, art) => (tpid === project.id ? select({ art: typeKey ? art : null, p: prid, i: null }) : nav(`/p/${tpid}?art=${art}&p=${prid}`))}
+            />
           ) : (
             <div className="empty">{protocol ? 'Punkt auswählen oder neu erstellen.' : 'Protokoll auswählen oder erstellen.'}</div>
           )}
@@ -406,7 +460,7 @@ export function Workspace() {
 }
 
 function ProtocolDialog({ d, protocol, locked, onClose }: { d: D; protocol: Protocol; locked: boolean; onClose: () => void }) {
-  const [tab, setTab] = useState<'kopf' | 'teilnehmer' | 'naechste'>('kopf');
+  const [tab, setTab] = useState<'kopf' | 'teilnehmer' | 'naechste' | 'vorgaben'>('kopf');
   return (
     <Modal
       title={`Protokolldaten ${protocol.code}`}
@@ -424,6 +478,7 @@ function ProtocolDialog({ d, protocol, locked, onClose }: { d: D; protocol: Prot
             ['kopf', 'Kopfdaten & Texte'],
             ['teilnehmer', 'Teilnehmer & Verteiler'],
             ['naechste', 'Nächste Besprechung'],
+            ['vorgaben', 'Vorgaben für neue Punkte'],
           ] as const
         ).map(([k, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
@@ -431,12 +486,44 @@ function ProtocolDialog({ d, protocol, locked, onClose }: { d: D; protocol: Prot
           </button>
         ))}
       </div>
-      {tab === 'kopf' && <HeadTab protocol={protocol} locked={locked} />}
+      {tab === 'kopf' && <HeadTab d={d} protocol={protocol} locked={locked} />}
+      {tab === 'vorgaben' && <DefaultsTab d={d} protocol={protocol} locked={locked} />}
       {tab === 'teilnehmer' && <AttendeesTab d={d} protocol={protocol} locked={locked} />}
       {tab === 'naechste' && <NextMeetingTab d={d} protocol={protocol} locked={locked} />}
     </Modal>
   );
 }
+
+// ---- Filter und Kartenansicht der Punktliste (je Gerät gespeichert) ----
+type ItemFilter = {
+  status: ItemStatus[];
+  companyId: string;
+  responsibleId: string;
+  itemType: string;
+  trade: string;
+  category: string;
+  location: string;
+  due: '' | 'over' | 'week' | 'set' | 'none';
+  prio: boolean;
+  defect: boolean;
+  neu: boolean;
+};
+const NO_FILTER: ItemFilter = { status: [], companyId: '', responsibleId: '', itemType: '', trade: '', category: '', location: '', due: '', prio: false, defect: false, neu: false };
+const filterCount = (f: ItemFilter) => (Object.keys(NO_FILTER) as (keyof ItemFilter)[]).filter((k) => (Array.isArray(f[k]) ? (f[k] as any[]).length : !!f[k])).length;
+
+type CardCfg = { status: boolean; company: boolean; trade: boolean; category: boolean; itemType: boolean; due: boolean; files: boolean; text: boolean; neu: boolean };
+const CARD_DEF: CardCfg = { status: true, company: true, trade: true, category: true, itemType: false, due: true, files: true, text: false, neu: true };
+const CARD_LABEL: Record<keyof CardCfg, string> = {
+  status: 'Status',
+  company: 'Firma',
+  trade: 'Gewerk',
+  category: 'Zusatzfeld',
+  itemType: 'Typ',
+  due: 'Fälligkeit',
+  files: 'Anhänge & Unterpunkte',
+  text: 'Langtext (Vorschau)',
+  neu: 'Kennzeichnung „neu“',
+};
 
 function ItemsColumn({
   d,
@@ -448,22 +535,103 @@ function ItemsColumn({
   onAdopt,
   protocols,
   onProtocol,
+  onTransferred,
 }: {
   d: D;
   protocol?: Protocol;
   locked: boolean;
   itemId: string | null;
   onSelect: (id: string) => void;
-  onNew: () => void;
+  onNew: (o?: { parentId?: string; title?: string }) => void | Promise<void>;
   onAdopt: () => void;
   protocols: Protocol[];
   onProtocol: (id: string) => void;
+  onTransferred: (projectId: string, protocolId: string, typeKey: string) => void;
 }) {
-  const { companyMap } = useGlobal();
+  const { companyMap, contactMap } = useGlobal();
   const [q, setQ] = useState('');
+  const [f, setF] = usePref<ItemFilter>('pw.itemFilter', NO_FILTER);
+  const [card, setCard] = usePref<CardCfg>('pw.cardCfg', CARD_DEF);
+  const cfg = { ...CARD_DEF, ...card };
+  const flt = { ...NO_FILTER, ...f };
+  const [showFilter, setShowFilter] = useState(false);
+  const [cardDlg, setCardDlg] = useState(false);
+  const [selMode, setSelMode] = useState(false);
+  const [sel, setSel] = useState<string[]>([]);
+  const [xfer, setXfer] = useState<'' | 'copy' | 'move'>('');
+  const [quick, setQuick] = useState('');
+  useEffect(() => {
+    setSel([]);
+  }, [protocol?.id]);
   const groups = useMemo(() => (protocol ? groupedItems(protocol, d.itemMap) : []), [protocol, d.itemMap]);
+  const all = groups.flatMap((g) => g.items);
   const ql = q.toLowerCase();
+  const kurz = protocol?.mode === 'kurz';
   const fileCount = (it: Item) => d.entries.filter((e) => e.itemId === it.id && !e.deleted).reduce((n, e) => n + e.fileIds.length, 0);
+  const subCount = (it: Item) => all.filter((x) => x.parentId === it.id).length;
+  const firstText = (it: Item) => {
+    const es = (protocol ? entriesForItemInProtocol(it, protocol, d.entries, d.protocolMap) : []).reverse();
+    for (const e of es) {
+      const t = richTextToPlain(e.text).trim();
+      if (t) return t;
+    }
+    return '';
+  };
+  // „neu“ nur, wenn das Protokoll auch übernommene Punkte enthält (sonst wäre alles neu)
+  const hasCarried = !!protocol && all.some((i) => i.originProtocolId !== protocol.id);
+  const isNew = (it: Item) => hasCarried && it.originProtocolId === protocol!.id;
+  const today = todayIso();
+  const weekEnd = addDays(today, 7);
+  const match = (it: Item) => {
+    if (q && !`${it.code} ${it.title}`.toLowerCase().includes(ql) && !d.entries.some((e) => e.itemId === it.id && JSON.stringify(e.text || '').toLowerCase().includes(ql))) return false;
+    if (flt.status.length && !flt.status.includes(it.status)) return false;
+    if (flt.companyId && (it.companyId || '_team') !== flt.companyId) return false;
+    if (flt.responsibleId && it.responsibleId !== flt.responsibleId) return false;
+    if (flt.itemType && it.itemType !== flt.itemType) return false;
+    if (flt.trade && it.trade !== flt.trade) return false;
+    if (flt.category && it.category !== flt.category) return false;
+    if (flt.location && !(it.location || '').toLowerCase().includes(flt.location.toLowerCase())) return false;
+    const due = it.dueTo || it.dueFrom;
+    if (flt.due === 'over' && !(due && due < today && isOpenStatus(it.status))) return false;
+    if (flt.due === 'week' && !(due && due >= today && due <= weekEnd)) return false;
+    if (flt.due === 'set' && !due) return false;
+    if (flt.due === 'none' && due) return false;
+    if (flt.prio && it.priority !== 'hoch') return false;
+    if (flt.defect && !it.defect) return false;
+    if (flt.neu && !isNew(it)) return false;
+    return true;
+  };
+  const shownCount = all.filter(match).length;
+  const nf = filterCount(flt);
+  const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+  const companies = uniq(all.map((i) => i.companyId))
+    .map((id) => companyMap.get(id))
+    .filter((c): c is Company => !!c)
+    .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const toggleSel = (id: string) => setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+  const bulk = async (patch: (it: Item) => Partial<Item>) => {
+    for (const id of sel) {
+      const it = d.itemMap.get(id);
+      if (it) await save<Item>('item', id, patch(it));
+    }
+  };
+  const bulkRemove = async () => {
+    if (!protocol || !sel.length) return;
+    if (!confirm(`${sel.length} Punkte aus ${protocol.code} entfernen? Punkte, die nur hier vorkommen, werden gelöscht.`)) return;
+    const fresh = (await getRec<Protocol>(protocol.id)) || protocol;
+    await save<Protocol>('protocol', protocol.id, { itemIds: fresh.itemIds.filter((x) => !sel.includes(x)) });
+    for (const id of sel) {
+      for (const e of d.entries.filter((e) => e.itemId === id && e.protocolId === protocol.id)) await remove('entry', e.id);
+      const it = d.itemMap.get(id);
+      const elsewhere = d.protocols.some((p) => p.id !== protocol.id && p.itemIds.includes(id));
+      if (it && it.originProtocolId === protocol.id && !elsewhere) await remove('item', id);
+    }
+    for (const it of all) if (it.parentId && sel.includes(it.parentId) && !sel.includes(it.id)) await save<Item>('item', it.id, { parentId: null });
+    setSel([]);
+  };
+  const toggleDone = (it: Item) => !locked && save<Item>('item', it.id, statusPatch(it, it.status === 'erledigt' ? 'offen' : 'erledigt'));
+  const setFlt = (patch: Partial<ItemFilter>) => setF({ ...flt, ...patch });
+
   return (
     <div className="ws-col col-items">
       <ColResize k="w3" />
@@ -491,13 +659,106 @@ function ItemsColumn({
           </select>
         )}
       </div>
+      {protocol && (
+        <div className="items-tools">
+          <button className={'btn small' + (showFilter || nf ? ' on' : '')} onClick={() => setShowFilter(!showFilter)} title="Punkte filtern">
+            <i className="fa-solid fa-filter" /> Filter{nf ? ` (${nf})` : ''}
+          </button>
+          <button className={'btn small' + (selMode ? ' on' : '')} onClick={() => (setSelMode(!selMode), setSel([]))} title="Mehrere Punkte auswählen">
+            <i className="fa-regular fa-square-check" /> Auswahl
+          </button>
+          <button className="btn small" onClick={() => setCardDlg(true)} title="Einstellen, welche Angaben die Punktkarten zeigen">
+            <i className="fa-solid fa-sliders" />
+          </button>
+          <span className="grow" />
+          {(nf > 0 || q) && (
+            <span className="muted small">
+              {shownCount} von {all.length}
+            </span>
+          )}
+        </div>
+      )}
+      {protocol && showFilter && (
+        <div className="item-filter">
+          <div className="chips-row">
+            {(['offen', 'behoben', 'erledigt', 'info'] as ItemStatus[]).map((st) => (
+              <button
+                key={st}
+                className={'fchip st-' + st + (flt.status.includes(st) ? ' on' : '')}
+                onClick={() => setFlt({ status: flt.status.includes(st) ? flt.status.filter((x) => x !== st) : [...flt.status, st] })}
+              >
+                {st === 'behoben' ? 'Zu prüfen' : STATUS_LABEL[st]}
+              </button>
+            ))}
+          </div>
+          <div className="ff-grid">
+            <select value={flt.companyId} onChange={(e) => setFlt({ companyId: e.target.value, responsibleId: '' })}>
+              <option value="">Firma: alle</option>
+              <option value="_team">Projektteam</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <select value={flt.responsibleId} onChange={(e) => setFlt({ responsibleId: e.target.value })}>
+              <option value="">Zuständig: alle</option>
+              {uniq(all.filter((i) => !flt.companyId || (i.companyId || '_team') === flt.companyId).map((i) => i.responsibleId)).map((id) => (
+                <option key={id} value={id}>
+                  {contactName(contactMap.get(id))}
+                </option>
+              ))}
+            </select>
+            <select value={flt.itemType} onChange={(e) => setFlt({ itemType: e.target.value })}>
+              <option value="">Typ: alle</option>
+              {uniq(all.map((i) => i.itemType)).map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <select value={flt.trade} onChange={(e) => setFlt({ trade: e.target.value })}>
+              <option value="">Gewerk: alle</option>
+              {uniq(all.map((i) => i.trade)).map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <select value={flt.category} onChange={(e) => setFlt({ category: e.target.value })}>
+              <option value="">Zusatzfeld: alle</option>
+              {uniq(all.map((i) => i.category)).map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <input placeholder="Lage enthält …" value={flt.location} onChange={(e) => setFlt({ location: e.target.value })} />
+            <select value={flt.due} onChange={(e) => setFlt({ due: e.target.value as ItemFilter['due'] })}>
+              <option value="">Fälligkeit: alle</option>
+              <option value="over">überfällig</option>
+              <option value="week">fällig in 7 Tagen</option>
+              <option value="set">mit Termin</option>
+              <option value="none">ohne Termin</option>
+            </select>
+          </div>
+          <div className="chips-row">
+            <label className="check">
+              <input type="checkbox" checked={flt.prio} onChange={(e) => setFlt({ prio: e.target.checked })} /> hohe Priorität
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={flt.defect} onChange={(e) => setFlt({ defect: e.target.checked })} /> nur Mängel
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={flt.neu} onChange={(e) => setFlt({ neu: e.target.checked })} /> nur neue
+            </label>
+            <span className="grow" />
+            <button className="btn small ghost" disabled={!nf} onClick={() => setF(NO_FILTER)}>
+              Zurücksetzen
+            </button>
+          </div>
+        </div>
+      )}
       <div className="col-body">
         {protocol && locked && <div className="notice blue small">🔒 Abgeschlossen und gesperrt.</div>}
         {protocol && !groups.length && <div className="empty small">Noch keine Punkte.</div>}
+        {protocol && !!all.length && !shownCount && <div className="empty small">Kein Punkt passt zum Filter.</div>}
         {groups.map((g) => {
-          const items = g.items.filter(
-            (i) => !q || `${i.code} ${i.title}`.toLowerCase().includes(ql) || d.entries.some((e) => e.itemId === i.id && JSON.stringify(e.text || '').toLowerCase().includes(ql)),
-          );
+          const items = g.items.filter(match);
           if (!items.length) return null;
           return (
             <div key={g.key || '_'}>
@@ -505,52 +766,223 @@ function ItemsColumn({
               {items.map((it) => {
                 const due = it.dueTo || it.dueFrom;
                 const fc = fileCount(it);
+                const sc = subCount(it);
+                const sub = isSubItem(it, protocol!);
+                const txt = cfg.text ? firstText(it) : '';
                 return (
-                  <button key={it.id} className={['item-card', it.status, it.priority === 'hoch' ? 'hoch' : '', itemId === it.id ? 'on' : ''].join(' ')} onClick={() => onSelect(it.id)}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    key={it.id}
+                    className={['item-card', it.status, it.priority === 'hoch' ? 'hoch' : '', itemId === it.id ? 'on' : '', sub ? 'sub' : '', kurz ? 'kurz' : '', sel.includes(it.id) ? 'picked' : ''].join(' ')}
+                    onClick={() => (selMode ? toggleSel(it.id) : onSelect(it.id))}
+                    onKeyDown={(e) => e.key === 'Enter' && (selMode ? toggleSel(it.id) : onSelect(it.id))}
+                  >
                     <div className="ic-top">
+                      {selMode && <input type="checkbox" readOnly checked={sel.includes(it.id)} className="ic-sel" />}
+                      {kurz && !selMode && (
+                        <input
+                          type="checkbox"
+                          className="ic-done"
+                          title={it.status === 'erledigt' ? 'wieder öffnen' : 'abhaken'}
+                          disabled={locked}
+                          checked={it.status === 'erledigt'}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleDone(it)}
+                        />
+                      )}
                       <span className="pfx">{it.code}</span>
+                      {cfg.neu && isNew(it) && <span className="badge-neu">NEU</span>}
                       <span className="ic-status">
-                        {it.defect && <span className="badge red">Mangel</span>} {it.status === 'info' ? '' : it.status === 'erledigt' ? 'Erledigt ✓' : STATUS_LABEL[it.status]}
+                        {it.defect && <span className="badge red">Mangel</span>}{' '}
+                        {cfg.status && !kurz && (it.status === 'info' ? '' : it.status === 'erledigt' ? 'Erledigt ✓' : STATUS_LABEL[it.status])}
                       </span>
                     </div>
                     <div className="ic-title">{it.title || <i className="muted">(ohne Kurztext)</i>}</div>
-                    <div className="ic-company">
-                      {it.companyId ? companyMap.get(it.companyId)?.name : 'Projektteam'}
-                      {it.taskId && <i className="fa-solid fa-chart-gantt" style={{ marginLeft: 6, color: '#7c3aed' }} title="Mit Terminplan verknüpft" />}
-                    </div>
-                    <div className="ic-meta">
-                      <span>⚒ {it.trade || '–'}</span>
-                      <span>🏷 {it.category || '–'}</span>
-                    </div>
-                    <div className="ic-meta">
-                      <span className={due && due < todayIso() && isOpenStatus(it.status) ? 'overdue' : ''}>⚑ {due ? dueText(due) : '–'}</span>
-                      <span>
-                        {fc > 0 && <span title={`${fc} Anhänge`}>📎{fc} </span>}
-                        {it.priority === 'hoch' && <span className="prio-dot" title="Hohe Priorität" />}
-                      </span>
-                    </div>
-                  </button>
+                    {cfg.company && (
+                      <div className="ic-company">
+                        {it.companyId ? companyMap.get(it.companyId)?.name : 'Projektteam'}
+                        {it.taskId && <i className="fa-solid fa-chart-gantt" style={{ marginLeft: 6, color: '#7c3aed' }} title="Mit Terminplan verknüpft" />}
+                      </div>
+                    )}
+                    {txt && <div className="ic-text">{txt}</div>}
+                    {(cfg.trade || cfg.category || cfg.itemType) && (
+                      <div className="ic-meta">
+                        {cfg.trade && <span>⚒ {it.trade || '–'}</span>}
+                        {cfg.category && <span>🏷 {it.category || '–'}</span>}
+                        {cfg.itemType && <span>◇ {it.itemType || '–'}</span>}
+                      </div>
+                    )}
+                    {(cfg.due || cfg.files) && (
+                      <div className="ic-meta">
+                        {cfg.due ? <span className={due && due < today && isOpenStatus(it.status) ? 'overdue' : ''}>⚑ {due ? dueText(due) : '–'}</span> : <span />}
+                        <span>
+                          {cfg.files && fc > 0 && <span title={`${fc} Anhänge`}>📎{fc} </span>}
+                          {cfg.files && sc > 0 && <span title={`${sc} Unterpunkte`}>↳{sc} </span>}
+                          {it.priority === 'hoch' && <span className="prio-dot" title="Hohe Priorität" />}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
           );
         })}
       </div>
-      {protocol && !locked && (
+      {protocol && selMode && (
+        <div className="bulk-bar">
+          <div className="tb-row">
+            <b>{sel.length} gewählt</b>
+            <button className="btn small ghost" onClick={() => setSel(sel.length === shownCount ? [] : all.filter(match).map((i) => i.id))}>
+              {sel.length === shownCount && shownCount ? 'keine' : 'alle'}
+            </button>
+            <span className="grow" />
+            <button className="btn small ghost" onClick={() => (setSelMode(false), setSel([]))}>
+              Fertig
+            </button>
+          </div>
+          <div className="tb-row">
+            {!locked && (
+              <>
+                <select value="" disabled={!sel.length} onChange={(e) => e.target.value && bulk((it) => statusPatch(it, e.target.value as ItemStatus))}>
+                  <option value="">Status …</option>
+                  <option value="info">Info</option>
+                  <option value="offen">Offen</option>
+                  <option value="behoben">Behoben gemeldet</option>
+                  <option value="erledigt">Erledigt</option>
+                </select>
+                <select
+                  value=""
+                  disabled={!sel.length}
+                  onChange={(e) => e.target.value && bulk(() => ({ companyId: e.target.value === '_team' ? null : e.target.value, responsibleId: null }))}
+                >
+                  <option value="">Firma …</option>
+                  <option value="_team">Projektteam</option>
+                  {[...companyMap.values()]
+                    .filter((c) => !c.deleted)
+                    .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+                <DateInput value={null} disabled={!sel.length} placeholder="fällig bis …" onChange={(v) => bulk(() => ({ dueTo: v }))} style={{ width: 130 }} />
+              </>
+            )}
+          </div>
+          <div className="tb-row">
+            <button className="btn small" disabled={!sel.length} onClick={() => setXfer('copy')}>
+              <i className="fa-regular fa-copy" /> Kopieren nach …
+            </button>
+            {!locked && (
+              <button className="btn small" disabled={!sel.length} onClick={() => setXfer('move')}>
+                <i className="fa-solid fa-arrow-right-arrow-left" /> Verschieben nach …
+              </button>
+            )}
+            {!locked && (
+              <button className="btn small danger" disabled={!sel.length} onClick={bulkRemove}>
+                <i className="fa-regular fa-trash-can" /> Entfernen
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {protocol && !locked && !selMode && kurz && (
+        <form
+          className="quick-add"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const t = quick.trim();
+            if (!t) return;
+            setQuick('');
+            await onNew({ title: t });
+          }}
+        >
+          <input value={quick} placeholder="Neuer Punkt … (Enter)" onChange={(e) => setQuick(e.target.value)} />
+          <button className="btn small primary" disabled={!quick.trim()}>
+            +
+          </button>
+        </form>
+      )}
+      {protocol && !locked && !selMode && (
         <div className="col-f">
           <button className="btn" onClick={onAdopt}>
             Übernehmen
           </button>
-          <button className="btn primary" onClick={onNew}>
+          <button className="btn primary" onClick={() => onNew()}>
             + Punkt erstellen
           </button>
         </div>
+      )}
+      {cardDlg && (
+        <Modal
+          title="Punktkarten"
+          onClose={() => setCardDlg(false)}
+          actions={
+            <>
+              <button className="btn" onClick={() => setCard(CARD_DEF)}>
+                Standard
+              </button>
+              <button className="btn primary" onClick={() => setCardDlg(false)}>
+                Fertig
+              </button>
+            </>
+          }
+        >
+          <div className="muted small" style={{ marginBottom: 8 }}>
+            Welche Angaben sollen die Karten in der Punktliste zeigen? Die Einstellung gilt auf diesem Gerät.
+          </div>
+          <div className="grid2">
+            {(Object.keys(CARD_DEF) as (keyof CardCfg)[]).map((k) => (
+              <label key={k} className="check" style={{ display: 'flex' }}>
+                <input type="checkbox" checked={cfg[k]} onChange={(e) => setCard({ ...cfg, [k]: e.target.checked })} /> {CARD_LABEL[k]}
+              </label>
+            ))}
+          </div>
+        </Modal>
+      )}
+      {xfer && protocol && (
+        <ItemTransferDialog
+          d={d}
+          protocol={protocol}
+          itemIds={sel}
+          mode={xfer}
+          onClose={() => setXfer('')}
+          onDone={(tpid, prid, art) => {
+            setXfer('');
+            setSel([]);
+            setSelMode(false);
+            onTransferred(tpid, prid, art);
+          }}
+        />
       )}
     </div>
   );
 }
 
-export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }: { d: D; protocol: Protocol; item: Item; locked: boolean; onBack: () => void; onRemoved: () => void }) {
+export function ItemDetail({
+  d,
+  protocol,
+  item: raw,
+  locked,
+  onBack,
+  onRemoved,
+  onOpen,
+  onNewSub,
+  onTransferred,
+}: {
+  d: D;
+  protocol: Protocol;
+  item: Item;
+  locked: boolean;
+  onBack: () => void;
+  onRemoved: () => void;
+  onOpen?: (id: string) => void;
+  onNewSub?: (parentId: string) => void;
+  onTransferred?: (projectId: string, protocolId: string, typeKey: string) => void;
+}) {
   const settings = useSettings();
   const { contacts, companies, companyMap, contactMap } = useGlobal();
   const lists = projectLists(d.project!, settings);
@@ -564,6 +996,9 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
   const companyOptions = [...companies].sort((a, b) => Number(participantCompanies.has(b.id)) - Number(participantCompanies.has(a.id)) || a.name.localeCompare(b.name, 'de'));
   const responsibleIds = item.companyId ? contacts.filter((c) => c.companyId === item.companyId).map((c) => c.id) : participantIds;
   const origin = d.protocolMap.get(item.originProtocolId);
+  const children = protocol.itemIds.map((id) => d.itemMap.get(id)).filter((c): c is Item => !!c && !c.deleted && c.parentId === item.id).map((c) => itemInProtocol(c, protocol));
+  children.sort((a, b) => a.code.localeCompare(b.code, 'de', { numeric: true }));
+  const parent = isSubItem(item, protocol) ? d.itemMap.get(item.parentId!) : undefined;
 
   const newEntry = async () => {
     const today = todayIso();
@@ -589,10 +1024,14 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
     await save<Protocol>('protocol', protocol.id, { itemIds: protocol.itemIds.filter((x) => x !== item.id) });
     for (const e of d.entries.filter((e) => e.itemId === item.id && e.protocolId === protocol.id)) await remove('entry', e.id);
     if (isOrigin && !elsewhere) await remove('item', item.id);
+    for (const c of children) await save<Item>('item', c.id, { parentId: null });
     onRemoved();
   };
   const [schedDlg, setSchedDlg] = useState(false);
   const [audioDlg, setAudioDlg] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [xfer, setXfer] = useState<'' | 'copy' | 'move'>('');
+  const [makeSub, setMakeSub] = useState(false);
   const aiOn = useAiEnabled();
   const attachments = entries.flatMap((e) => e.fileIds.map((fid) => ({ fid, entry: e, editable: !ro && e.protocolId === protocol.id })));
 
@@ -623,7 +1062,49 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
             🗑
           </button>
         )}
+        {onTransferred && inProtocol && (
+          <span className="pc-menu-wrap">
+            <button className="btn small ghost" title="Weitere Aktionen" onClick={() => setMenu(!menu)}>
+              <i className="fa-solid fa-ellipsis" />
+            </button>
+            {menu && (
+              <span className="pc-pop" onMouseLeave={() => setMenu(false)}>
+                {!ro && !parent && onNewSub && (
+                  <button onClick={() => (setMenu(false), onNewSub(item.id))}>
+                    <i className="fa-solid fa-turn-down fa-flip-horizontal" /> Unterpunkt hinzufügen
+                  </button>
+                )}
+                {!ro && !parent && !children.length && (
+                  <button onClick={() => (setMenu(false), setMakeSub(true))}>
+                    <i className="fa-solid fa-indent" /> In Unterpunkt umwandeln …
+                  </button>
+                )}
+                {!ro && parent && (
+                  <button onClick={() => (setMenu(false), setItem({ parentId: null }))}>
+                    <i className="fa-solid fa-outdent" /> Zum Hauptpunkt machen
+                  </button>
+                )}
+                <button onClick={() => (setMenu(false), setXfer('copy'))}>
+                  <i className="fa-regular fa-copy" /> Kopieren nach …
+                </button>
+                {!ro && (
+                  <button onClick={() => (setMenu(false), setXfer('move'))}>
+                    <i className="fa-solid fa-arrow-right-arrow-left" /> Verschieben nach …
+                  </button>
+                )}
+              </span>
+            )}
+          </span>
+        )}
       </div>
+      {parent && (
+        <div className="sub-parent small">
+          Unterpunkt von{' '}
+          <button className="linklike" onClick={() => onOpen?.(parent.id)}>
+            {parent.code} {parent.title}
+          </button>
+        </div>
+      )}
 
       <label className="f kurztext">
         Kurztext
@@ -785,7 +1266,55 @@ export function ItemDetail({ d, protocol, item: raw, locked, onBack, onRemoved }
         )}
       </div>
 
+      {!parent && (children.length > 0 || (!ro && onNewSub)) && (
+        <div className="attach">
+          <div className="attach-h">
+            <b>Unterpunkte</b> <span className="badge">{children.length}</span>
+            <div className="grow" />
+            {!ro && onNewSub && (
+              <button className="btn small" onClick={() => onNewSub(item.id)}>
+                + Unterpunkt
+              </button>
+            )}
+          </div>
+          {children.map((c) => (
+            <button key={c.id} className={'sub-row ' + c.status} onClick={() => onOpen?.(c.id)}>
+              <span className="pfx">{c.code}</span>
+              <span className="grow">{c.title || <i className="muted">(ohne Kurztext)</i>}</span>
+              <span className="small muted">{c.status === 'info' ? '' : STATUS_LABEL[c.status]}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <MarkerSection d={d} item={item} ro={ro} onSet={(planMarkers) => setItem({ planMarkers })} />
+      {xfer && onTransferred && (
+        <ItemTransferDialog d={d} protocol={protocol} itemIds={[item.id]} mode={xfer} onClose={() => setXfer('')} onDone={(a, b, c) => (setXfer(''), onTransferred(a, b, c))} />
+      )}
+      {makeSub && (
+        <Modal title={`${item.code} als Unterpunkt einordnen`} onClose={() => setMakeSub(false)}>
+          <div className="muted small" style={{ marginBottom: 6 }}>
+            Unter welchen Punkt soll {item.code} fallen? Die Nummer bleibt erhalten.
+          </div>
+          <div style={{ maxHeight: '50vh', overflowY: 'auto' }}>
+            <table className="list">
+              <tbody>
+                {protocol.itemIds
+                  .map((id) => d.itemMap.get(id))
+                  .filter((p): p is Item => !!p && !p.deleted && p.id !== item.id && !isSubItem(p, protocol))
+                  .sort((a, b) => a.code.localeCompare(b.code, 'de', { numeric: true }))
+                  .map((p) => (
+                    <tr key={p.id} className="click" onClick={() => (setMakeSub(false), setItem({ parentId: p.id }))}>
+                      <td className="small" style={{ width: 110 }}>
+                        {p.code}
+                      </td>
+                      <td>{p.title}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      )}
       {audioDlg && <AudioRecordDialog onAttach={(f) => attach([f])} onClose={() => setAudioDlg(false)} />}
       {schedDlg && <AttachScheduleDialog d={d} preselectTaskId={item.taskId} onAttach={(files) => attach(files)} onClose={() => setSchedDlg(false)} />}
 

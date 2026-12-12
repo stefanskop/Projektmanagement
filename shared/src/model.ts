@@ -35,7 +35,8 @@ export interface BaseRecord {
 /** ProseMirror/TipTap-JSON für formatierte Texte */
 export type RichText = { type: 'doc'; content?: any[] } | null;
 
-export type ProtocolMode = 'fortlaufend' | 'standard';
+/** kurz = Checkliste / To-do zum Abhaken (frei bearbeitbar wie Standard) */
+export type ProtocolMode = 'fortlaufend' | 'standard' | 'kurz';
 
 export interface ProtocolTypeDef {
   key: string; // z.B. "BBP"
@@ -52,6 +53,8 @@ export interface PdfLayout {
   showProjectNumber: boolean;
   showProtocolNumber: boolean;
   showProjectAddress: boolean;
+  /** Wetter im Protokollkopf (wenn im Protokoll erfasst) */
+  showWeather: boolean;
   showAttendees: boolean;
   allProjectContacts: boolean;
   entriesOnSecondPage: boolean;
@@ -247,6 +250,36 @@ export interface Protocol extends BaseRecord {
   sentFileIds?: string[];
   /** Original-PDF bei importierten Protokollen (z.B. aus Baumaster) */
   sourceFileId?: string | null;
+  /** Wetter am Besprechungstag (automatisch abgerufen, änderbar) */
+  weather?: ProtocolWeather | null;
+  /** Vorbelegung für neue Punkte in diesem Protokoll */
+  itemDefaults?: ItemDefaults | null;
+  /** Empfänger, die das Protokoll per Post erhalten (Kontakt-IDs) – Anschrift wird im PDF angeführt */
+  postalIds?: string[];
+}
+
+export interface ProtocolWeather {
+  text: string; // z.B. "bewölkt, 4 bis 9 °C, 2 mm Niederschlag"
+  code?: number | null; // WMO-Wettercode
+  tmin?: number | null;
+  tmax?: number | null;
+  precip?: number | null;
+  wind?: number | null;
+  place?: string;
+  fetchedAt?: string;
+}
+
+export interface ItemDefaults {
+  companyId?: string | null;
+  responsibleId?: string | null;
+  itemType?: string | null;
+  trade?: string | null;
+  category?: string | null;
+  location?: string | null;
+  status?: ItemStatus | null;
+  priority?: 'normal' | 'hoch' | null;
+  /** Fälligkeit = Protokolldatum + n Tage */
+  dueDays?: number | null;
 }
 
 /** 'behoben' = vom AN als behoben gemeldet, Prüfung durch ÖBA ausständig (v.a. bei Mängeln) */
@@ -280,6 +313,8 @@ export interface Item extends BaseRecord {
   acceptedAt?: string | null; // von der ÖBA abgenommen
   /** Verweis auf einen Vorgang im Terminplan */
   taskId?: string | null;
+  /** Unterpunkt von (Punkt-ID) */
+  parentId?: string | null;
 }
 
 export interface PlanMarker {

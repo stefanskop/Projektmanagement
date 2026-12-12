@@ -14,7 +14,7 @@ export function itemCode(protocolCode: string, seq: number) {
 export function nextItemSeq(protocol: Protocol, items: Item[]) {
   let max = 0;
   for (const i of items) {
-    if (i.originProtocolId !== protocol.id || i.deleted) continue;
+    if (i.originProtocolId !== protocol.id || i.deleted || /\.\d+\.\d+$/.test(i.code)) continue;
     const m = /\.(\d+)$/.exec(i.code);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
@@ -84,7 +84,7 @@ export function groupKey(item: Item, groupBy: GroupBy) {
   }
 }
 
-export const SNAPSHOT_FIELDS: (keyof Item)[] = ['title', 'status', 'priority', 'companyId', 'responsibleId', 'observerIds', 'itemType', 'trade', 'category', 'location', 'dueFrom', 'dueTo', 'doneAt', 'defectType', 'cost', 'fixedReportedAt', 'acceptedAt'];
+export const SNAPSHOT_FIELDS: (keyof Item)[] = ['title', 'status', 'priority', 'companyId', 'responsibleId', 'observerIds', 'itemType', 'trade', 'category', 'location', 'dueFrom', 'dueTo', 'doneAt', 'defectType', 'cost', 'fixedReportedAt', 'acceptedAt', 'parentId'];
 
 export function makeSnapshot(protocol: Protocol, items: Map<string, Item>) {
   const snap: Record<string, Partial<Item>> = {};
@@ -104,13 +104,19 @@ export function itemInProtocol(item: Item, protocol: Protocol): Item {
   return s ? ({ ...item, ...s } as Item) : item;
 }
 
-/** Sortierte und gruppierte Punkte eines Protokolls */
+/** Sortierte und gruppierte Punkte eines Protokolls (Unterpunkte folgen direkt ihrem Hauptpunkt) */
 export function groupedItems(protocol: Protocol, items: Map<string, Item>) {
   const list = protocol.itemIds
     .map((id) => items.get(id))
     .filter((i): i is Item => !!i && !i.deleted)
     .map((i) => itemInProtocol(i, protocol));
-  list.sort((a, b) => {
+  const ids = new Set(list.map((i) => i.id));
+  const isSub = (i: Item) => !!i.parentId && i.parentId !== i.id && ids.has(i.parentId);
+  const top = list.filter((i) => !isSub(i));
+  const kids = new Map<string, Item[]>();
+  for (const i of list) if (isSub(i)) kids.set(i.parentId!, [...(kids.get(i.parentId!) || []), i]);
+  const byCode = (a: Item, b: Item) => a.code.localeCompare(b.code, 'de', { numeric: true });
+  top.sort((a, b) => {
     const ga = groupKey(a, protocol.groupBy);
     const gb = groupKey(b, protocol.groupBy);
     if (ga !== gb) {
@@ -118,17 +124,35 @@ export function groupedItems(protocol: Protocol, items: Map<string, Item>) {
       if (!gb) return -1;
       return ga.localeCompare(gb, 'de', { numeric: true });
     }
-    return a.code.localeCompare(b.code, 'de', { numeric: true });
+    return byCode(a, b);
   });
   const groups: { key: string; items: Item[] }[] = [];
-  for (const it of list) {
+  for (const it of top) {
     const k = groupKey(it, protocol.groupBy);
     let g = groups[groups.length - 1];
     if (!g || g.key !== k) groups.push((g = { key: k, items: [] }));
-    g.items.push(it);
+    g.items.push(it, ...(kids.get(it.id) || []).sort(byCode));
   }
   return groups;
 }
+
+/** ist der Punkt in diesem Protokoll ein Unterpunkt (Hauptpunkt ist ebenfalls enthalten)? */
+export function isSubItem(item: Item, protocol: Protocol) {
+  return !!item.parentId && item.parentId !== item.id && protocol.itemIds.includes(item.parentId);
+}
+
+/** nächste Nummer für einen Unterpunkt, z.B. BBP01.007.2 */
+export function nextSubCode(parent: Item, items: Item[]) {
+  let max = 0;
+  for (const i of items) {
+    if (i.deleted || i.parentId !== parent.id || !i.code.startsWith(parent.code + '.')) continue;
+    const m = /\.(\d+)$/.exec(i.code);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return `${parent.code}.${max + 1}`;
+}
+
+export const MODE_LABEL: Record<string, string> = { fortlaufend: 'Fortlaufend', standard: 'Standard', kurz: 'Kurz' };
 
 export function projectLists(project: Project, settings: Settings) {
   return {
