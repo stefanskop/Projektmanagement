@@ -9,11 +9,13 @@ import { Modal, LazyInput, StringListEditor, DateInput } from '../components/ui'
 import { SyncBadge, useUser } from '../App';
 import { ContactPicker } from './Contacts';
 import { ProjectTabs } from '../components/ProjectTabs';
+import { PlaceButtons } from './Protocol';
 import {
   fmtDate,
   todayIso,
   contactName,
   nextProtocolSeq,
+  MODE_LABEL,
   protocolCode,
   previousProtocol,
   carryOverItemIds,
@@ -178,6 +180,8 @@ export function NewProtocol({ d, onClose, onCreated, initialType }: { d: D; onCl
         nextMeeting: null,
         endText: null,
         snapshot: null,
+        itemDefaults: prev?.itemDefaults || null,
+        postalIds: prev?.postalIds || [],
       },
       project.id,
     );
@@ -212,7 +216,7 @@ export function NewProtocol({ d, onClose, onCreated, initialType }: { d: D; onCl
         </label>
         <label className="f">
           Nummer
-          <input value={`${code}  (${t.mode === 'fortlaufend' ? 'fortlaufend' : 'Standard'})`} disabled />
+          <input value={`${code}  (${MODE_LABEL[t.mode] || t.mode})`} disabled />
         </label>
       </div>
       <label className="f">
@@ -234,7 +238,9 @@ export function NewProtocol({ d, onClose, onCreated, initialType }: { d: D; onCl
         </label>
       </div>
       <label className="f">
-        Ort
+        <span className="tb-row">
+          Ort <PlaceButtons d={d} onPick={(v) => setForm({ ...form, location: v })} />
+        </span>
         <input {...f('location')} />
       </label>
       {prev && (

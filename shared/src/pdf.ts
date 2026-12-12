@@ -1,7 +1,8 @@
 // Erzeugt die pdfmake-Dokumentdefinition eines Protokolls.
 // Läuft identisch im Browser (auch offline) und könnte serverseitig genutzt werden.
 import type { Settings, Project, Protocol, Item, Entry, Contact, Company, FileMeta } from './model';
-import { fmtDate, contactName, groupedItems, entriesForItemInProtocol } from './logic';
+import { fmtDate, contactName, groupedItems, entriesForItemInProtocol, isSubItem } from './logic';
+import { richTextToPlain } from './richtext';
 import { richTextToPdf } from './richtext';
 
 export interface PdfContext {
@@ -88,6 +89,7 @@ export function buildProtocolPdf(ctx: PdfContext): any {
               { stack: [lbl('Versendet am'), { text: fmtDate(protocol.sentAt) || '–', fontSize: 10.5 }] },
               { stack: [lbl('Protokollstatus'), { text: statusText, fontSize: 10.5, color: protocol.status === 'abgeschlossen' ? '#5cb85c' : '#d08a00' }] },
             ],
+            ...(L.showWeather !== false && protocol.weather?.text ? [[{ colSpan: 2, stack: [lbl('Wetter'), { text: protocol.weather.text, fontSize: 9 }] }, '']] : []),
           ],
         },
         layout: 'noBorders',
@@ -96,6 +98,23 @@ export function buildProtocolPdf(ctx: PdfContext): any {
     columnGap: 12,
     margin: [0, 0, 0, 12],
   });
+
+  // ---------- Empfänger für Postversand ----------
+  const postal = (protocol.postalIds || []).map((id) => contacts.get(id)).filter((c): c is Contact => !!c && !c.deleted);
+  if (postal.length) {
+    const addr = (c: Contact) => {
+      const co = c.companyId ? companies.get(c.companyId) : undefined;
+      const street = co?.street || '';
+      const city = [co?.zip, co?.city].filter(Boolean).join(' ');
+      const lines = [co?.name, [c.title, contactName(c)].filter(Boolean).join(' '), ...(street || city ? [street, city] : (co?.address || '').split(/,\s*|\n/))].filter(Boolean);
+      return { stack: lines.map((t, k) => ({ text: t as string, fontSize: 9, bold: k === 0 })), margin: [0, 0, 0, 6] };
+    };
+    content.push({ text: 'Ergeht per Post an', color: LINK, fontSize: 10.5, margin: [0, 0, 0, 2] });
+    content.push(hr());
+    const cells = postal.map(addr);
+    for (let i = 0; i < cells.length; i += 3) content.push({ columns: [0, 1, 2].map((k) => cells[i + k] || { text: '' }), columnGap: 12, margin: [0, 3, 0, 0] });
+    content.push({ text: '', margin: [0, 0, 0, 6] });
+  }
 
   const nm = protocol.nextMeeting;
   if (nm && nm.date) {
@@ -162,6 +181,10 @@ export function buildProtocolPdf(ctx: PdfContext): any {
   // ---------- Punkte ----------
   const groups = groupedItems(protocol, ctx.items);
   let first = true;
+  if (protocol.mode === 'kurz') {
+    content.push(checklistTable(ctx, groups, false));
+    groups.length = 0;
+  }
   for (const g of groups) {
     if (protocol.groupBy !== 'none' && g.key) {
       content.push({
@@ -174,9 +197,12 @@ export function buildProtocolPdf(ctx: PdfContext): any {
       first = false;
     }
     for (const it of g.items) {
-      const block = itemBlock(ctx, it, accent);
+      const sub = isSubItem(it, protocol);
+      const inner = itemBlock(ctx, it, accent);
+      // Unterpunkte eingerückt (Spalte statt Rand, damit die Tabellenbreite passt)
+      const block: any = sub ? { columns: [{ width: 28, text: '' }, { width: '*', ...inner, margin: [0, 0, 0, 0] }], margin: [0, 6, 0, 0], unbreakable: inner.unbreakable } : inner;
       if (first && L.entriesOnSecondPage) block.pageBreak = 'before';
-      else if (L.newPagePerEntry && !first) block.pageBreak = 'before';
+      else if (L.newPagePerEntry && !first && !sub) block.pageBreak = 'before';
       first = false;
       content.push(block);
     }
@@ -382,4 +408,52 @@ function itemBlock(ctx: PdfContext, it: Item, accent: string): any {
     unbreakable: ctx.settings.pdf.keepEntryTogether && entries.length < 4 && pics.length === 0,
   };
   void accent;
+}
+
+/** Kurzprotokoll (Checkliste / To-do): kompakte Tabelle zum Abhaken */
+function checklistTable(ctx: PdfContext, groups: { key: string; items: Item[] }[], pageBreak: boolean): any {
+  const { protocol, companies, contacts } = ctx;
+  const h = (t: string, align = 'left') => ({ text: t, bold: true, fontSize: 8, alignment: align, color: '#444' });
+  const body: any[] = [[h('', 'center'), h('Nr.'), h('Punkt'), h('Firma / Zuständig'), h('fällig')]];
+  const groupRows: number[] = [];
+  for (const g of groups) {
+    if (protocol.groupBy !== 'none' && g.key) {
+      groupRows.push(body.length);
+      body.push([{ text: g.key, bold: true, fontSize: 9.5, colSpan: 5, margin: [0, 4, 0, 1] }, '', '', '', '']);
+    }
+    for (const it of g.items) {
+      const sub = isSubItem(it, protocol);
+      const done = it.status === 'erledigt';
+      const txt = entriesForItemInProtocol(it, protocol, ctx.entries, ctx.protocols)
+        .map((e) => richTextToPlain(e.text).trim())
+        .filter(Boolean)
+        .join('\n');
+      const due = it.dueTo || it.dueFrom;
+      const who = [it.companyId ? companies.get(it.companyId)?.name : '', contactName(it.responsibleId ? contacts.get(it.responsibleId) : null)].filter(Boolean).join('\n');
+      body.push([
+        checkbox(done),
+        { text: it.code, fontSize: 7.5, color: LINK, margin: [sub ? 8 : 0, 0, 0, 0] },
+        {
+          stack: [
+            { text: it.title || '', fontSize: 9, bold: !sub, decoration: done ? 'lineThrough' : undefined, color: done ? GREY : undefined, margin: [sub ? 10 : 0, 0, 0, 0] },
+            txt ? { text: txt, fontSize: 7.5, color: GREY, margin: [sub ? 10 : 0, 1, 0, 0] } : null,
+          ].filter(Boolean),
+        },
+        { text: who, fontSize: 7.5 },
+        { text: due ? fmtDate(due) : '', fontSize: 8, color: due && !done && due < new Date().toISOString().slice(0, 10) ? RED : undefined },
+      ]);
+    }
+  }
+  return {
+    table: { headerRows: 1, widths: [14, 62, '*', 120, 52], body, dontBreakRows: true },
+    layout: {
+      hLineWidth: (i: number) => (i === 0 || groupRows.includes(i) ? 0 : 0.5),
+      vLineWidth: () => 0,
+      hLineColor: () => LINE,
+      paddingTop: () => 4,
+      paddingBottom: () => 4,
+    },
+    margin: [0, 12, 0, 0],
+    pageBreak: pageBreak ? 'before' : undefined,
+  };
 }

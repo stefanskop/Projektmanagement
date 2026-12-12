@@ -6,6 +6,7 @@ export const DEFAULT_PDF: PdfLayout = {
   showProjectNumber: true,
   showProtocolNumber: true,
   showProjectAddress: true,
+  showWeather: true,
   showAttendees: true,
   allProjectContacts: true,
   entriesOnSecondPage: true,
@@ -45,6 +46,8 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'id' | 'type'> = {
     { key: 'BAUKG', name: 'BauKG-Begehung', prefix: 'BKG', mode: 'standard', active: true },
     { key: 'AK', name: 'Aktennotiz', prefix: 'AK', mode: 'standard', active: true },
     { key: 'ABN', name: 'Abnahme / Übergabe', prefix: 'ABN', mode: 'standard', active: true, defects: true },
+    { key: 'CL', name: 'Checkliste', prefix: 'CL', mode: 'kurz', active: true },
+    { key: 'TD', name: 'To-do', prefix: 'TD', mode: 'kurz', active: true },
   ],
   categories: [
     '00.Information',

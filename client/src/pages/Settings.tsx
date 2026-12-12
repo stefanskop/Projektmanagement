@@ -522,6 +522,7 @@ function TypesTab() {
                   <select value={t.mode} onChange={(e) => upd(i, { mode: e.target.value as any })}>
                     <option value="fortlaufend">fortlaufend (gesperrt)</option>
                     <option value="standard">Standard (frei)</option>
+                    <option value="kurz">Kurz (Checkliste / To-do)</option>
                   </select>
                 </td>
                 <td className="c" title="Neue Punkte dieser Protokollart sind Mängel">
@@ -600,6 +601,7 @@ function PdfTab() {
           {C({ k: 'showProjectNumber', label: 'Projektnummer andrucken' })}
           {C({ k: 'showProtocolNumber', label: 'Protokollnummer andrucken' })}
           {C({ k: 'showProjectAddress', label: 'Projektadresse andrucken' })}
+          {C({ k: 'showWeather', label: 'Wetter andrucken (wenn im Protokoll erfasst)' })}
         </div>
         <h3>Kontakte</h3>
         <div className="grid2">

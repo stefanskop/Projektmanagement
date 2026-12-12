@@ -32,6 +32,12 @@ Den gesamten Ordner bitte zusätzlich in **Hyper Backup** aufnehmen.
 - PDF im Stil der bisherigen Protokolle; welche Felder gedruckt werden, ist einstellbar.
 - Versand per E-Mail an den Verteiler über office@skop-bauconsulting.at. Das versendete PDF wird archiviert.
 - Liste der offenen Punkte je Projekt, mit Filter nach Firma und überfälligen Punkten.
+- **Unterpunkte** (z. B. `BBP01.007.1`), Punkte in Unterpunkte umwandeln; im PDF eingerückt.
+- Punkte **kopieren oder verschieben** in andere Protokolle (auch projektübergreifend kopieren), **Mehrfachauswahl** für Status, Firma und Fälligkeit.
+- **Filter** in der Punktliste (Status, Firma, Zuständig, Typ, Gewerk, Zusatzfeld, Lage, Fälligkeit, Priorität, Mängel, neu); Punktkarten einstellbar, Kennzeichnung „NEU“.
+- **Vorgaben für neue Punkte** je Protokoll (Firma, Typ, Gewerk, Zusatzfeld, Lage, Status, Priorität, Fälligkeit in Tagen).
+- **Kurzprotokoll** (Checkliste / To-do) mit Abhaken direkt in der Liste und kompakter PDF-Tabelle.
+- **Wetter** am Besprechungstag (Open-Meteo, aus PLZ/Ort der Projektadresse), **Empfänger für Postversand** mit Anschrift im PDF, Terminort per Klick (Projektadresse, Büro, Online).
 - Offline-Betrieb: Alle Änderungen werden lokal gespeichert und bei Verbindung automatisch abgeglichen. Gleichzeitige Änderungen am selben Feld von zwei Geräten werden gemeldet.
 
 ## Kostenverfolgung Hochbau (`/kosten/`)
