@@ -157,6 +157,17 @@ function NoSchedule({ d, onCreated, onImport }: { d: D; onCreated: (id: string) 
   );
 }
 
+import { useProjects } from '../data';
+import { ldb } from '../db';
+import { normalize as normalizeRecord, type AnyRecord } from '../../../shared/src/index';
+
+/** Ansicht filtern / nach Gewerk gruppieren (nur Darstellung) */
+type ViewFilter = { trades: string[]; status: '' | 'offen' | 'erledigt' | 'ueberfaellig'; from: string | null; to: string | null; group: boolean };
+const NO_FILTER: ViewFilter = { trades: [], status: '', from: null, to: null, group: false };
+const GRP = 'grp:';
+const isGrp = (id?: string | null) => !!id && id.startsWith(GRP);
+const NO_TRADE = '(ohne Gewerk)';
+
 function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Schedule; onChoose: (id: string) => void; onImport: () => void }) {
   const project = d.project!;
   const pid = project.id;
@@ -182,7 +193,11 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   const [leftW, setLeftW] = useState<number>(() => ls.get('pm-gantt-leftw', 760));
   const [sel, setSel] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ id: string; col: string } | null>(null);
-  const [dialog, setDialog] = useState<null | 'task' | 'calendar' | 'pdf' | 'schedule' | 'format' | 'display'>(null);
+  const [dialog, setDialog] = useState<null | 'task' | 'calendar' | 'pdf' | 'schedule' | 'format' | 'display' | 'filter' | 'copyTo'>(null);
+  const [vf, setVf] = useState<ViewFilter>(() => ({ ...NO_FILTER, ...ls.get('pm-gantt-vf-' + schedule.id, {}) }));
+  useEffect(() => ls.set('pm-gantt-vf-' + schedule.id, vf), [vf]);
+  const tradeOf = (t: Task) => t.trade || (t.companyId ? companyMap.get(t.companyId)?.trade : '') || '';
+  const tradeList = [...new Set([...(project.trades || settings.trades || []), ...tasks.map(tradeOf).filter(Boolean)])];
   const [multi, setMulti] = useState(false);
   const [busy, setBusy] = useState('');
   useEffect(() => ls.set(key + '-c', collapsed), [collapsed]);
@@ -203,7 +218,76 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
     }
     return out;
   }, [sorted, collapsed, children]);
-  const rowIndex = new Map(visible.map((t, i) => [t.id, i]));
+  // ---- Ansicht: Filter (Gewerk, Status, Zeitraum) und Gruppierung nach Gewerk
+  const today = todayIso();
+  const isDone = (id: string) => (calc.map.get(id)?.percent || 0) >= 100;
+  const isOver = (id: string) => {
+    const c = calc.map.get(id);
+    return !!c && !c.summary && !c.inactive && c.percent < 100 && c.finish < today;
+  };
+  const overCount = sorted.filter((t) => isOver(t.id)).length;
+  const filterOn = !!(vf.trades.length || vf.status || vf.from || vf.to);
+  const viewOn = filterOn || vf.group;
+  const matches = (t: Task) => {
+    const c = calc.map.get(t.id);
+    if (!c || c.summary) return false;
+    if (vf.trades.length && !vf.trades.includes(tradeOf(t) || NO_TRADE)) return false;
+    if (vf.status === 'offen' && isDone(t.id)) return false;
+    if (vf.status === 'erledigt' && !isDone(t.id)) return false;
+    if (vf.status === 'ueberfaellig' && !isOver(t.id)) return false;
+    if (vf.from && c.finish < vf.from) return false;
+    if (vf.to && c.start > vf.to) return false;
+    return true;
+  };
+  const { shown, viewCalc } = useMemo(() => {
+    if (!viewOn) return { shown: visible, viewCalc: calc };
+    if (!vf.group) {
+      const keep = new Set<string>();
+      for (const t of sorted)
+        if (matches(t)) {
+          keep.add(t.id);
+          let p = calc.map.get(t.id)?.parentId;
+          while (p) {
+            keep.add(p);
+            p = calc.map.get(p)?.parentId ?? null;
+          }
+        }
+      return { shown: sorted.filter((t) => keep.has(t.id)), viewCalc: calc };
+    }
+    // nach Gewerk gruppieren: Gewerk als Sammelzeile, darunter die Vorgänge
+    const map = new Map(calc.map);
+    const groups = new Map<string, Task[]>();
+    for (const t of sorted) if (matches(t)) groups.set(tradeOf(t) || NO_TRADE, [...(groups.get(tradeOf(t) || NO_TRADE) || []), t]);
+    const out: Task[] = [];
+    for (const [trade, list] of [...groups.entries()].sort((a, b) => (a[0] === NO_TRADE ? 1 : b[0] === NO_TRADE ? -1 : a[0].localeCompare(b[0], 'de')))) {
+      const id = GRP + trade;
+      const cs = list.map((t) => calc.map.get(t.id)!);
+      const start = cs.map((c) => c.start).sort()[0];
+      const finish = cs.map((c) => c.finish).sort().reverse()[0];
+      map.set(id, {
+        id,
+        row: 0,
+        level: 1,
+        parentId: null,
+        summary: true,
+        s: Math.min(...cs.map((c) => c.s)),
+        f: Math.max(...cs.map((c) => c.f)),
+        start,
+        finish,
+        duration: calc.cal.workdaysIncl(start, finish),
+        unit: 'd',
+        milestone: false,
+        percent: Math.round(cs.reduce((n, c) => n + c.percent, 0) / cs.length),
+        float: 0,
+        critical: false,
+        variance: null,
+      });
+      out.push({ id, type: 'task', projectId: pid, scheduleId: schedule.id, sort: 0, level: 1, name: `${trade} (${list.length})`, duration: 0, durationUnit: 'd', milestone: false, mode: 'auto', preds: [], percent: 0 } as Task);
+      if (!collapsed.includes(id)) out.push(...list.map((t) => ({ ...t, level: 2 })));
+    }
+    return { shown: out, viewCalc: { ...calc, map } as ScheduleCalc };
+  }, [visible, calc, vf, collapsed, viewOn, companyMap]);
+  const rowIndex = new Map(shown.map((t, i) => [t.id, i]));
   const descendants = (id: string): string[] => (children.get(id) || []).flatMap((c) => [c, ...descendants(c)]);
   const rowOf = (id: string) => calc.map.get(id)?.row;
   const idOfRow = (r: number) => sorted[r - 1]?.id;
@@ -358,6 +442,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
 
   // Zelle übernehmen
   const commitCell = async (t: Task, col: string, v: string) => {
+    if (isGrp(t.id)) return;
     const c = calc.map.get(t.id)!;
     if (col === 'name') {
       if (v.trim() && v !== t.name) await saveTask(t.id, { name: v.trim() }, pid);
@@ -393,6 +478,8 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
       if (n !== t.percent) await saveTask(t.id, { percent: n }, pid);
     } else if (col === 'company') {
       await saveTask(t.id, { companyId: v || null }, pid);
+    } else if (col === 'trade') {
+      await saveTask(t.id, { trade: v || null }, pid);
     }
   };
 
@@ -402,17 +489,17 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
       if (dialog || editing) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const i = primary ? visible.findIndex((t) => t.id === primary) : -1;
-      if (e.key === 'ArrowDown' && i < visible.length - 1) {
-        setSel([visible[i + 1].id]);
+      const i = primary ? shown.findIndex((t) => t.id === primary) : -1;
+      if (e.key === 'ArrowDown' && i < shown.length - 1) {
+        setSel([shown[i + 1].id]);
         e.preventDefault();
       } else if (e.key === 'ArrowUp' && i > 0) {
-        setSel([visible[i - 1].id]);
+        setSel([shown[i - 1].id]);
         e.preventDefault();
-      } else if ((e.key === 'Enter' || e.key === 'F2') && primary) {
+      } else if ((e.key === 'Enter' || e.key === 'F2') && primary && !isGrp(primary)) {
         setEditing({ id: primary, col: 'name' });
         e.preventDefault();
-      } else if (e.key === 'Insert') insert(false);
+      } else if (e.key === 'Insert' && !viewOn) insert(false);
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -421,10 +508,10 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
   const click = (id: string, e: React.MouseEvent | React.PointerEvent) => {
     if (multi || e.ctrlKey || e.metaKey) setSel(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
     else if (e.shiftKey && primary) {
-      const a = visible.findIndex((t) => t.id === primary),
-        b = visible.findIndex((t) => t.id === id);
+      const a = shown.findIndex((t) => t.id === primary),
+        b = shown.findIndex((t) => t.id === id);
       const [x, y] = a < b ? [a, b] : [b, a];
-      setSel([...visible.slice(x, y + 1).map((t) => t.id).filter((v) => v !== primary), primary]);
+      setSel([...shown.slice(x, y + 1).map((t) => t.id).filter((v) => v !== primary && !isGrp(v)), primary]);
     } else setSel([id]);
   };
 
@@ -537,6 +624,18 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
     }
   }, [editing]);
   const prim = primary ? byId.get(primary) : undefined;
+  const toggleDone = async (t: Task) => {
+    const c = calc.map.get(t.id);
+    if (!c) return;
+    if (c.summary) {
+      // Sammelvorgang: alle Untervorgänge abhaken bzw. wieder öffnen
+      const done = c.percent >= 100;
+      for (const id of descendants(t.id)) {
+        const x = byId.get(id)!;
+        if (!calc.map.get(id)?.summary && (done ? x.percent >= 100 : x.percent < 100)) await saveTask(id, { percent: done ? 0 : 100 }, pid);
+      }
+    } else await saveTask(t.id, { percent: t.percent >= 100 ? 0 : 100 }, pid);
+  };
   const crit = calc.list.filter((c) => c.critical && !c.summary).length;
   const warnCount = calc.list.filter((c) => c.warning).length;
 
@@ -580,23 +679,23 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
         </button>
       </div>
       <div className="g-tb">
-        <button className="btn small" onClick={() => insert(false)} title="Neuer Vorgang unter der Auswahl (Einfg)">
+        <button className="btn small" disabled={viewOn} onClick={() => insert(false)} title="Neuer Vorgang unter der Auswahl (Einfg)">
           <i className="fa-solid fa-plus" /> Vorgang
         </button>
-        <button className="btn small" onClick={() => insert(true)} title="Neuer Meilenstein">
+        <button className="btn small" disabled={viewOn} onClick={() => insert(true)} title="Neuer Meilenstein">
           <i className="fa-solid fa-diamond" /> Meilenstein
         </button>
         <span className="g-sep" />
-        <button className="btn small" disabled={!sel.length} onClick={() => indent(-1)} title="Ausrücken (höhere Ebene)">
+        <button className="btn small" disabled={!sel.length || viewOn} onClick={() => indent(-1)} title="Ausrücken (höhere Ebene)">
           <i className="fa-solid fa-outdent" />
         </button>
-        <button className="btn small" disabled={!sel.length} onClick={() => indent(1)} title="Einrücken (wird Untervorgang → Sammelvorgang darüber)">
+        <button className="btn small" disabled={!sel.length || viewOn} onClick={() => indent(1)} title="Einrücken (wird Untervorgang → Sammelvorgang darüber)">
           <i className="fa-solid fa-indent" />
         </button>
-        <button className="btn small" disabled={!prim} onClick={() => move(-1)} title="Nach oben">
+        <button className="btn small" disabled={!prim || viewOn} onClick={() => move(-1)} title="Nach oben">
           <i className="fa-solid fa-arrow-up" />
         </button>
-        <button className="btn small" disabled={!prim} onClick={() => move(1)} title="Nach unten">
+        <button className="btn small" disabled={!prim || viewOn} onClick={() => move(1)} title="Nach unten">
           <i className="fa-solid fa-arrow-down" />
         </button>
         <span className="g-sep" />
@@ -612,8 +711,11 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
         <button className="btn small" disabled={!sel.length} onClick={() => setDialog('format')} title="Format der ausgewählten Vorgänge: Farbe, Text, Größe">
           <i className="fa-solid fa-palette" /> Format
         </button>
-        <button className="btn small danger" disabled={!sel.length} onClick={del} title="Löschen">
+        <button className="btn small danger" disabled={!sel.length || sel.some(isGrp)} onClick={del} title="Löschen">
           <i className="fa-regular fa-trash-can" />
+        </button>
+        <button className="btn small" disabled={!sel.filter((x) => !isGrp(x)).length} onClick={() => setDialog('copyTo')} title="Ausgewählte Vorgänge (mit Untervorgängen) in einen anderen Terminplan oder ein anderes Projekt kopieren">
+          <i className="fa-regular fa-copy" /> Kopieren nach …
         </button>
         <label className={'btn small' + (multi ? ' on' : '')} title="Mehrfachauswahl (für iPad; am PC Strg/⇧ + Klick)">
           <input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} style={{ display: 'none' }} />
@@ -676,6 +778,23 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
             <i className="fa-solid fa-xmark" />
           </button>
         )}
+        <span className="g-sep" />
+        <button className={'btn small' + (filterOn ? ' on' : '')} onClick={() => setDialog('filter')} title="Ansicht filtern: Gewerk, Status, Zeitraum">
+          <i className="fa-solid fa-filter" /> Filter{filterOn ? ' ✓' : ''}
+        </button>
+        <label className="toggle small" title="Vorgänge nach Gewerk gruppieren (nur Ansicht)">
+          <input type="checkbox" checked={vf.group} onChange={(e) => setVf({ ...vf, group: e.target.checked })} /> nach Gewerk
+        </label>
+        {viewOn && (
+          <button className="btn small" onClick={() => setVf(NO_FILTER)} title="Filter und Gruppierung aufheben – danach ist die Gliederung wieder bearbeitbar">
+            <i className="fa-solid fa-xmark" /> Ansicht zurücksetzen
+          </button>
+        )}
+        {overCount > 0 && (
+          <button className={'badge red' + (vf.status === 'ueberfaellig' ? ' on' : '')} style={{ cursor: 'pointer', border: 'none' }} onClick={() => setVf({ ...vf, status: vf.status === 'ueberfaellig' ? '' : 'ueberfaellig' })} title="Nicht erledigte Vorgänge, deren Ende vor heute liegt – klicken zum Filtern">
+            ⏰ {overCount} überfällig
+          </button>
+        )}
         {warnCount > 0 && (
           <span className="badge orange" title={calc.warnings.join('\n') || 'Vorgänge mit ⚠ prüfen'}>
             ⚠ {warnCount} Hinweis{warnCount > 1 ? 'e' : ''}
@@ -685,8 +804,13 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
       <div className="gantt" style={{ fontSize: disp.fontSize, ['--gr' as any]: ROW + 'px' }}>
         <div className="g-left" ref={L} onScroll={() => onScroll('l')} style={{ width: leftW }}>
           <GridTable
-            visible={visible}
-            calc={calc}
+            visible={shown}
+            calc={viewCalc}
+            tradeOf={tradeOf}
+            trades={tradeList}
+            isOver={isOver}
+            onToggleDone={toggleDone}
+            viewOn={viewOn}
             sel={sel}
             editing={editing}
             setEditing={setEditing}
@@ -713,9 +837,10 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           <GanttChart
             tl={tl}
             zoom={zoom}
-            visible={visible}
+            visible={shown}
             rowIndex={rowIndex}
-            calc={calc}
+            calc={viewCalc}
+            isOver={isOver}
             byId={byId}
             sel={sel}
             opt={{ ...opt, baseline: baselineOn }}
@@ -741,6 +866,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
               await saveTask(t.id, { duration: Math.max(1, dur) }, pid);
             }}
             onLink={async (fromId, toId) => {
+              if (isGrp(fromId) || isGrp(toId)) return;
               const t = byId.get(toId)!;
               if (fromId === toId || t.preds.some((l) => l.taskId === fromId)) return;
               if (descendants(toId).includes(fromId) || descendants(fromId).includes(toId)) return alert('Sammelvorgang und eigener Untervorgang können nicht verknüpft werden.');
@@ -756,6 +882,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           sorted={sorted}
           companies={companies}
           projComp={projComp}
+          trades={tradeList}
           linked={linkedItems(prim.id)}
           descendants={descendants(prim.id)}
           onClose={() => setDialog(null)}
@@ -781,6 +908,19 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
         />
       )}
       {dialog === 'calendar' && <CalendarDialog schedule={schedule} calc={calc} onClose={() => setDialog(null)} />}
+      {dialog === 'filter' && <ViewFilterDialog vf={vf} trades={[...tradeList, NO_TRADE]} onClose={() => setDialog(null)} onApply={(v) => (setVf(v), setDialog(null))} />}
+      {dialog === 'copyTo' && (
+        <CopyTasksDialog
+          d={d}
+          schedule={schedule}
+          tasks={sorted.filter((t) => new Set(selectedRoots().flatMap((r) => [r.id, ...descendants(r.id)])).has(t.id))}
+          onClose={() => setDialog(null)}
+          onDone={(sid, samePid) => {
+            setDialog(null);
+            if (samePid) onChoose(sid);
+          }}
+        />
+      )}
       {dialog === 'schedule' && <ScheduleDialog schedule={schedule} onClose={() => setDialog(null)} onCopy={copySchedule} onDelete={deleteSchedule} />}
       {dialog === 'pdf' && (
         <PdfDialog
@@ -792,6 +932,7 @@ function ScheduleView({ d, schedule, onChoose, onImport }: { d: D; schedule: Sch
           opt={{ ...opt, baseline: baselineOn }}
           settingsLogo={settings.logoFileId}
           companyName={(id) => companyMap.get(id)?.name || ''}
+          tradeOf={tradeOf}
           onClose={() => setDialog(null)}
         />
       )}
@@ -1037,16 +1178,30 @@ function GridTable(p: {
   linkedCount: (id: string) => number;
   onAdd: () => void;
   disp: ScheduleDisplay;
+  tradeOf: (t: Task) => string;
+  trades: string[];
+  isOver: (id: string) => boolean;
+  onToggleDone: (t: Task) => void;
+  viewOn: boolean;
 }) {
   const { calc, sel, editing } = p;
-  const cols = ['nr', 'ind', 'name', 'dur', 'start', 'finish', 'preds', 'company', 'pct', ...(p.baseline ? ['var'] : [])];
-  const head: Record<string, string> = { nr: 'Nr.', ind: '', name: 'Vorgangsname', dur: 'Dauer', start: 'Anfang', finish: 'Ende', preds: 'Vorgänger', company: 'Firma', pct: '%', var: 'Abw.' };
+  const cols = ['nr', 'ind', 'done', 'name', 'dur', 'start', 'finish', 'preds', 'company', 'trade', 'pct', ...(p.baseline ? ['var'] : [])];
+  const head: Record<string, string> = { nr: 'Nr.', ind: '', done: '✓', name: 'Vorgangsname', dur: 'Dauer', start: 'Anfang', finish: 'Ende', preds: 'Vorgänger', company: 'Firma', trade: 'Gewerk', pct: '%', var: 'Abw.' };
   const cell = (t: Task, c: TaskCalc, col: string): ReactNode => {
     const ed = editing?.id === t.id && editing.col === col;
     const done = (v: string | null) => {
       p.setEditing(null);
       if (v !== null) p.onCommit(t, col, v);
     };
+    if (ed && col === 'trade')
+      return (
+        <select className="g-input" autoFocus defaultValue={t.trade || ''} onChange={(e) => done(e.target.value)} onBlur={() => p.setEditing(null)}>
+          <option value="">{t.companyId && p.tradeOf({ ...t, trade: null }) ? `wie Firma (${p.tradeOf({ ...t, trade: null })})` : '–'}</option>
+          {p.trades.map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      );
     if (ed && col === 'company')
       return (
         <select
@@ -1092,11 +1247,33 @@ function GridTable(p: {
                     : '';
       return <CellInput initial={init} onDone={done} />;
     }
+    if (isGrp(t.id) && col !== 'name' && col !== 'start' && col !== 'finish' && col !== 'dur' && col !== 'pct') return null;
     switch (col) {
       case 'nr':
         return c.row;
+      case 'done': {
+        const dn = c.percent >= 100;
+        return (
+          <button
+            className={'g-done' + (dn ? ' on' : '')}
+            title={dn ? 'Erledigt – klicken, um wieder zu öffnen' : 'Als erledigt abhaken (100 %)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onToggleDone(t);
+            }}
+          >
+            {dn ? <i className="fa-solid fa-check" /> : null}
+          </button>
+        );
+      }
+      case 'trade': {
+        const own = t.trade;
+        const tr = p.tradeOf(t);
+        return tr ? <span className={own ? '' : 'muted'} title={own ? '' : 'Gewerk der Firma'}>{tr}</span> : '';
+      }
       case 'ind': {
         const ic: ReactNode[] = [];
+        if (p.isOver(t.id)) ic.push(<i key="o" className="fa-solid fa-clock" style={{ color: '#b00045' }} title={`Überfällig: Ende ${fmtDate(c.finish)} liegt vor heute, Vorgang ist nicht erledigt`} />);
         if (c.warning) ic.push(<i key="w" className="fa-solid fa-triangle-exclamation" style={{ color: '#d97706' }} title={c.warning} />);
         else if (t.mode === 'manual') ic.push(<i key="m" className="fa-solid fa-thumbtack" title={'Manuell geplant (Anfang fest ' + fmtDate(t.manualStart) + ')'} />);
         else if (t.constraint && t.constraint.type !== 'ASAP')
@@ -1146,7 +1323,8 @@ function GridTable(p: {
     return null;
   };
   const editable = (t: Task, c: TaskCalc, col: string) => {
-    if (['nr', 'ind', 'var'].includes(col)) return false;
+    if (isGrp(t.id) || ['nr', 'ind', 'var', 'done'].includes(col)) return false;
+    if (col === 'trade' && c.summary) return false;
     if (c.summary && ['dur', 'start', 'finish', 'preds'].includes(col)) return col === 'preds';
     return true;
   };
@@ -1164,7 +1342,7 @@ function GridTable(p: {
         return (
           <div
             key={t.id}
-            className={'g-row' + (sel.includes(t.id) ? ' sel' : '') + (c.summary ? ' sum' : '') + (c.inactive ? ' inactive' : '')}
+            className={'g-row' + (sel.includes(t.id) ? ' sel' : '') + (c.summary ? ' sum' : '') + (c.inactive ? ' inactive' : '') + (isGrp(t.id) ? ' g-grp' : '') + (c.percent >= 100 && !c.summary ? ' done' : '')}
             style={t.style?.row && !sel.includes(t.id) ? { background: t.style.row } : undefined}
             onClick={(e) => p.onClick(t.id, e)}
             onDoubleClick={() => p.onOpen(t.id)}
@@ -1186,7 +1364,7 @@ function GridTable(p: {
           </div>
         );
       })}
-      <div className="g-row g-addrow" onClick={p.onAdd}>
+      <div className={'g-row g-addrow' + (p.viewOn ? ' hidden' : '')} onClick={p.onAdd}>
         <div className="g-c g-nr" />
         <div className="g-c g-ind" />
         <div className="g-c g-name muted">
@@ -1255,6 +1433,7 @@ function GanttChart(p: {
   opt: { critical: boolean; links: boolean; baseline: boolean };
   companyMap: Map<string, Company>;
   disp: ScheduleDisplay;
+  isOver: (id: string) => boolean;
   onClick: (id: string, e: React.PointerEvent) => void;
   onOpen: (id: string) => void;
   onMove: (t: Task, days: number) => Promise<void>;
@@ -1467,6 +1646,11 @@ function GanttChart(p: {
                     {c.percent > 0 && <div className="g-pct" style={{ width: `${c.percent}%` }} />}
                     {selected && <div className="g-rs" onPointerDown={(e) => startDrag(e, t, 'resize')} title="Dauer ziehen" />}
                   </div>
+                  {p.isOver(t.id) && (
+                    <span className="g-over" style={{ left: g.x1 + dx - 16, top: t0, height: ROW, lineHeight: ROW + 'px' }} title={`Überfällig seit ${fmtDate(c.finish)} – noch nicht erledigt`}>
+                      <i className="fa-solid fa-clock" />
+                    </span>
+                  )}
                   {selected && (
                     <div className="g-lh" style={{ left: g.x2 + dw + 3, top: t0 + ROW / 2 - 6 }} onPointerDown={(e) => startDrag(e, t, 'link')} title="Ziehen zum Verknüpfen (Ende–Anfang)" />
                   )}
@@ -1501,6 +1685,7 @@ function TaskDialog(p: {
   sorted: Task[];
   companies: Company[];
   projComp: Company[];
+  trades?: string[];
   linked: { id: string; code: string; title: string }[];
   descendants: string[];
   onClose: () => void;
@@ -1526,6 +1711,7 @@ function TaskDialog(p: {
       preds: f.preds.filter((l) => l.taskId),
       percent: Math.max(0, Math.min(100, Math.round(f.percent || 0))),
       companyId: f.companyId || null,
+      trade: f.trade || null,
       notes: f.notes || '',
       inactive: !!f.inactive,
     };
@@ -1632,6 +1818,17 @@ function TaskDialog(p: {
             </optgroup>
           </select>
         </label>
+        {!c.summary && (
+          <label className="f">
+            Gewerk
+            <select value={f.trade || ''} onChange={(e) => set({ trade: e.target.value || null })}>
+              <option value="">{f.companyId ? `wie Firma (${p.companies.find((x) => x.id === f.companyId)?.trade || '–'})` : '–'}</option>
+              {(p.trades || []).map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="f">
           Berechnung
           <input
@@ -2153,6 +2350,7 @@ function PdfDialog(p: {
   opt: { critical: boolean; links: boolean; baseline: boolean };
   settingsLogo?: string | null;
   companyName: (id: string) => string;
+  tradeOf?: (t: Task) => string;
   onClose: () => void;
 }) {
   const [o, setO] = useState<Omit<SchedulePdfOptions, 'project' | 'schedule' | 'tasks' | 'calc' | 'companyName' | 'logoFileId' | 'display'>>(() =>
@@ -2167,6 +2365,14 @@ function PdfDialog(p: {
       cols: { dur: true, start: true, finish: true, preds: false, company: true, pct: false },
     }),
   );
+  const head0 = p.schedule.pdfHead || {};
+  const [head, setHead] = useState({ title: head0.title || '', description: head0.description || '', showAddress: head0.showAddress ?? true, showPeriod: head0.showPeriod ?? true, compact: !!head0.compact });
+  const [date, setDate] = useState<string | null>(null);
+  const saveDefault = async () => {
+    ls.set('pm-gantt-pdf', o);
+    await save<Schedule>('schedule', p.schedule.id, { pdfHead: head });
+    alert('Einstellungen als Standard für diesen Terminplan gespeichert.');
+  };
   const [busy, setBusy] = useState('');
   const [store, setStore] = useState(true);
   const run = async (mode: 'open' | 'download') => {
@@ -2181,15 +2387,18 @@ function PdfDialog(p: {
       }
       const blob = await generateSchedulePdf({
         ...o,
+        ...head,
+        date,
         project: p.project,
         schedule: p.schedule,
         tasks: p.sorted.filter((t) => !hidden.has(t.id)),
         calc: p.calc,
         companyName: p.companyName,
+        tradeOf: p.tradeOf,
         logoFileId: p.settingsLogo,
         display: normalizeDisplay(p.schedule.display),
       });
-      const stand = p.schedule.statusDate || todayIso();
+      const stand = date || p.schedule.statusDate || todayIso();
       const fname = safeName(`${p.project.number ? p.project.number + ' - ' : ''}${p.schedule.name} Stand ${fmtDate(stand)}.pdf`);
       if (store) {
         const folder = 'Terminpläne';
@@ -2223,6 +2432,10 @@ function PdfDialog(p: {
       actions={
         <>
           {busy && <span className="badge orange">{busy}</span>}
+          <button className="btn" onClick={saveDefault} title="Kopf, Spalten und Darstellung für diesen Terminplan merken">
+            Als Standard speichern
+          </button>
+          <div style={{ flex: 1 }} />
           <button className="btn" onClick={p.onClose}>
             Abbrechen
           </button>
@@ -2255,6 +2468,32 @@ function PdfDialog(p: {
           <DateInput value={o.to} onChange={(v) => setO({ ...o, to: v })} placeholder="Projektende" />
         </label>
       </div>
+      <div className="f-label">Kopf</div>
+      <div className="grid2">
+        <label className="f">
+          Titel
+          <input value={head.title} onChange={(e) => setHead({ ...head, title: e.target.value })} placeholder={`Terminplan – ${p.schedule.name}`} />
+        </label>
+        <label className="f">
+          Datum (Stand)
+          <DateInput value={date} onChange={setDate} placeholder={fmtDate(p.schedule.statusDate || todayIso())} />
+        </label>
+      </div>
+      <label className="f">
+        Beschreibung
+        <textarea rows={2} value={head.description} onChange={(e) => setHead({ ...head, description: e.target.value })} placeholder={p.schedule.note || 'z.B. Änderungen gegenüber dem letzten Stand'} />
+      </label>
+      <div>
+        <label className="check">
+          <input type="checkbox" checked={head.showAddress} onChange={(e) => setHead({ ...head, showAddress: e.target.checked })} /> Projektadresse anzeigen
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={head.showPeriod} onChange={(e) => setHead({ ...head, showPeriod: e.target.checked })} /> Bauzeitraum anzeigen
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={head.compact} onChange={(e) => setHead({ ...head, compact: e.target.checked })} /> Kompakter Kopf (mehr Platz für Vorgänge)
+        </label>
+      </div>
       <div className="f-label">Spalten</div>
       <div>
         {col('dur', 'Dauer')}
@@ -2262,6 +2501,7 @@ function PdfDialog(p: {
         {col('finish', 'Ende')}
         {col('preds', 'Vorgänger')}
         {col('company', 'Firma')}
+        {col('trade', 'Gewerk')}
         {col('pct', '% abgeschlossen')}
       </div>
       <div className="f-label">Darstellung</div>
@@ -2479,6 +2719,179 @@ export function AttachScheduleDialog({ d, preselectTaskId, onAttach, onClose }: 
           </label>
         </>
       )}
+    </Modal>
+  );
+}
+
+
+// ------------------------------------------------------------------ Ansicht filtern
+function ViewFilterDialog({ vf, trades, onClose, onApply }: { vf: ViewFilter; trades: string[]; onClose: () => void; onApply: (v: ViewFilter) => void }) {
+  const [f, setF] = useState<ViewFilter>(vf);
+  return (
+    <Modal
+      title="Ansicht filtern"
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn" onClick={() => setF({ ...NO_FILTER, group: f.group })}>
+            Zurücksetzen
+          </button>
+          <div style={{ flex: 1 }} />
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" onClick={() => onApply(f)}>
+            Anwenden
+          </button>
+        </>
+      }
+    >
+      <div className="f-label">Gewerk</div>
+      <div className="grid3" style={{ maxHeight: 220, overflowY: 'auto' }}>
+        {trades.map((t) => (
+          <label key={t} className="check">
+            <input type="checkbox" checked={f.trades.includes(t)} onChange={(e) => setF({ ...f, trades: e.target.checked ? [...f.trades, t] : f.trades.filter((x) => x !== t) })} /> {t}
+          </label>
+        ))}
+      </div>
+      <div className="grid3">
+        <label className="f">
+          Status
+          <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as ViewFilter['status'] })}>
+            <option value="">alle</option>
+            <option value="offen">offen</option>
+            <option value="erledigt">erledigt</option>
+            <option value="ueberfaellig">überfällig</option>
+          </select>
+        </label>
+        <label className="f">
+          Zeitraum von
+          <DateInput value={f.from} onChange={(v) => setF({ ...f, from: v })} />
+        </label>
+        <label className="f">
+          bis
+          <DateInput value={f.to} onChange={(v) => setF({ ...f, to: v })} />
+        </label>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={f.group} onChange={(e) => setF({ ...f, group: e.target.checked })} /> nach Gewerk gruppieren
+      </label>
+      <div className="small muted" style={{ marginTop: 8 }}>
+        Filter und Gruppierung ändern nur die Ansicht. Solange sie aktiv sind, können keine Vorgänge eingefügt, ein-/ausgerückt oder verschoben werden; Termine, Dauer, Firma, Gewerk und „erledigt“ bleiben bearbeitbar.
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ Vorgänge in anderes Projekt / anderen Terminplan kopieren
+function CopyTasksDialog({ d, schedule, tasks, onClose, onDone }: { d: D; schedule: Schedule; tasks: Task[]; onClose: () => void; onDone: (scheduleId: string, sameProject: boolean) => void }) {
+  const { projects } = useProjects();
+  const [pid, setPid] = useState(d.project!.id);
+  const [scheds, setScheds] = useState<Schedule[]>([]);
+  const [target, setTarget] = useState<string>('__new');
+  const [name, setName] = useState(schedule.name);
+  const [keepCompany, setKeepCompany] = useState(true);
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    ldb.records
+      .where('projectId')
+      .equals(pid)
+      .toArray()
+      .then((recs: AnyRecord[]) => {
+        const list = recs.filter((r) => r.type === 'schedule' && !r.deleted).map((r) => normalizeRecord(r) as Schedule);
+        setScheds(list);
+        setTarget(list.find((x) => x.id !== schedule.id)?.id || '__new');
+      });
+  }, [pid]);
+  const run = async () => {
+    setBusy('Kopiere …');
+    try {
+      let sid = target;
+      if (sid === '__new') sid = await save<Schedule>('schedule', null, { name: name.trim() || schedule.name, start: schedule.start, calendar: schedule.calendar }, pid);
+      const existing = (await ldb.records.where('projectId').equals(pid).toArray()).filter((r: AnyRecord) => r.type === 'task' && !r.deleted && (r as Task).scheduleId === sid) as Task[];
+      let sort = existing.reduce((m, t) => Math.max(m, t.sort || 0), 0);
+      const minLevel = Math.min(...tasks.map((t) => t.level));
+      const map = new Map(tasks.map((t) => [t.id, crypto.randomUUID()]));
+      for (const t of tasks) {
+        const { id, rev, createdAt, updatedAt, updatedBy, createdBy, projectId, scheduleId, baseline, msUid, ...rest } = t as any;
+        sort += 10;
+        await save<Task>(
+          'task',
+          map.get(t.id)!,
+          {
+            ...rest,
+            scheduleId: sid,
+            sort,
+            level: t.level - minLevel + 1,
+            baseline: null,
+            companyId: keepCompany ? t.companyId || null : null,
+            preds: t.preds.filter((l) => map.has(l.taskId)).map((l) => ({ ...l, taskId: map.get(l.taskId)! })),
+          },
+          pid,
+        );
+      }
+      alert(`${tasks.length} Vorgänge kopiert.${pid !== d.project!.id ? ' Sie sind im Zielprojekt unter „05 Terminplan“ zu finden.' : ''}`);
+      onDone(sid, pid === d.project!.id);
+    } catch (e: any) {
+      alert('Kopieren fehlgeschlagen: ' + (e.message || e));
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <Modal
+      title={`${tasks.length} Vorgänge kopieren`}
+      onClose={onClose}
+      actions={
+        <>
+          {busy && <span className="badge orange">{busy}</span>}
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" disabled={!!busy || (target === schedule.id && pid === d.project!.id && false)} onClick={run}>
+            Kopieren
+          </button>
+        </>
+      }
+    >
+      <label className="f">
+        Zielprojekt
+        <select value={pid} onChange={(e) => setPid(e.target.value)}>
+          {projects
+            .filter((x) => !x.archived || x.id === d.project!.id)
+            .map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.number ? x.number + ' ' : ''}
+                {x.name}
+                {x.id === d.project!.id ? ' (dieses Projekt)' : ''}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label className="f">
+        Ziel-Terminplan
+        <select value={target} onChange={(e) => setTarget(e.target.value)}>
+          {scheds.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+              {x.id === schedule.id ? ' (dieser – Vorgänge werden angehängt)' : ''}
+            </option>
+          ))}
+          <option value="__new">+ Neuer Terminplan …</option>
+        </select>
+      </label>
+      {target === '__new' && (
+        <label className="f">
+          Bezeichnung des neuen Terminplans
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={keepCompany} onChange={(e) => setKeepCompany(e.target.checked)} /> Firmen übernehmen
+      </label>
+      <div className="small muted" style={{ marginTop: 6 }}>
+        Kopiert werden die ausgewählten Vorgänge samt Untervorgängen, Dauer, Gewerk, Notizen, Formatierung und die Verknüpfungen untereinander. Der Basisplan wird nicht übernommen; die Vorgänge werden am Ende des Ziel-Terminplans angefügt.
+      </div>
     </Modal>
   );
 }

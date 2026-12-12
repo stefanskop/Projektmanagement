@@ -6,6 +6,10 @@ import { ldb } from '../db';
 import { useGlobal, useProjects, useSettings } from '../data';
 import { DateInput } from '../components/ui';
 import { loadPdfMake, makePdfBlob, defaultLogo, imageDataUrl } from '../pdfgen';
+import { save } from '../db';
+import { addFile } from '../data';
+import { SendFilesDialog } from '../components/SendFilesDialog';
+import { addDays, daysBetween, isoWeek, type FileMeta, type Project } from '../../../shared/src/index';
 import { normalize, richTextToPlain, fmtDate, todayIso, contactName, STATUS_LABEL, type Item, type Protocol, type Entry, type AnyRecord, type ItemStatus } from '../../../shared/src/index';
 
 const LS = 'pw.search';
@@ -111,6 +115,21 @@ function Multi({ label, options, value, onChange }: { label: string; options: { 
   );
 }
 
+type GroupBy = 'none' | 'protokoll' | 'projekt' | 'firma' | 'gewerk' | 'typ' | 'lage' | 'status' | 'prioritaet' | 'zusatzfeld' | 'zustaendig';
+const GROUP_LABEL: Record<GroupBy, string> = {
+  none: 'keine Gruppierung',
+  protokoll: 'Projekt / Protokoll',
+  projekt: 'Projekt',
+  firma: 'Firma',
+  gewerk: 'Gewerk',
+  typ: 'Typ',
+  lage: 'Lage',
+  status: 'Status',
+  prioritaet: 'Priorität',
+  zusatzfeld: 'Zusatzfeld',
+  zustaendig: 'Zuständig',
+};
+
 const STATUS_ICON: Record<ItemStatus, string> = { info: 'fa-circle-info st-info', offen: 'fa-circle st-offen', behoben: 'fa-circle-half-stroke st-behoben', erledigt: 'fa-circle-check st-erledigt' };
 
 export function SearchPage() {
@@ -129,13 +148,19 @@ export function SearchPage() {
   });
   const [history, setHistory] = useState<string[]>(() => load(LS + '.h', []));
   const [sort, setSort] = useState<'neu' | 'alt' | 'nr'>(() => load(LS + '.sort', 'neu'));
-  const [group, setGroup] = useState<boolean>(() => load(LS + '.group', true));
+  const [groupBy, setGroupBy] = useState<GroupBy>(() => load<GroupBy>(LS + '.groupBy', load(LS + '.group', true) ? 'protokoll' : 'none'));
+  const [groupDir, setGroupDir] = useState<'az' | 'za'>(() => load(LS + '.groupDir', 'az'));
+  const [view, setView] = useState<'liste' | 'gantt'>(() => load(LS + '.view', 'liste'));
+  const [sending, setSending] = useState<{ project: Project; fileId: string; name: string } | null>(null);
+  const group = groupBy !== 'none';
   const [showFilter, setShowFilter] = useState(true);
   const [busy, setBusy] = useState('');
   useEffect(() => store(LS + '.f', f), [f]);
   useEffect(() => store(LS + '.q', q), [q]);
   useEffect(() => store(LS + '.sort', sort), [sort]);
-  useEffect(() => store(LS + '.group', group), [group]);
+  useEffect(() => store(LS + '.groupBy', groupBy), [groupBy]);
+  useEffect(() => store(LS + '.groupDir', groupDir), [groupDir]);
+  useEffect(() => store(LS + '.view', view), [view]);
   const set = (x: Partial<F>) => setF({ ...f, ...x });
 
   const itemsR = useLiveQuery(() => ldb.records.where('type').equals('item').toArray(), []);
@@ -243,19 +268,51 @@ export function SearchPage() {
     });
   hits.sort((a, b) => (sort === 'nr' ? a.i.code.localeCompare(b.i.code, 'de', { numeric: true }) : sort === 'alt' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
 
-  // Gruppierung: Projekt → Protokoll
-  const grouped: { key: string; proj: string; prot?: Protocol; list: typeof hits }[] = [];
+  // Gruppierung nach Wahl
+  const grouped: { key: string; proj: string; prot?: Protocol; label: string; list: typeof hits }[] = [];
+  const groupOf = (h: (typeof hits)[number]): { key: string; label: string } => {
+    const i = h.i;
+    switch (groupBy) {
+      case 'protokoll':
+        return { key: (h.p?.id || '_') + i.projectId, label: h.p ? `${h.p.code} ${h.p.title || ''}` : 'ohne Protokoll' };
+      case 'projekt':
+        return { key: i.projectId, label: projMap.get(i.projectId)?.name || '?' };
+      case 'firma':
+        return { key: i.companyId || '', label: i.companyId ? companyMap.get(i.companyId)?.name || '?' : 'Projektteam (ohne Firma)' };
+      case 'gewerk':
+        return { key: i.trade || '', label: i.trade || 'ohne Gewerk' };
+      case 'typ':
+        return { key: i.itemType || '', label: i.itemType || 'ohne Typ' };
+      case 'lage':
+        return { key: i.location || '', label: i.location || 'ohne Lage' };
+      case 'status':
+        return { key: i.status, label: STATUS_LABEL[i.status] || i.status };
+      case 'prioritaet':
+        return { key: i.priority, label: i.priority === 'hoch' ? 'Priorität hoch' : 'Priorität normal' };
+      case 'zusatzfeld':
+        return { key: i.category || '', label: i.category || 'ohne Zusatzfeld' };
+      case 'zustaendig':
+        return { key: i.responsibleId || '', label: i.responsibleId ? contactName(contactMap.get(i.responsibleId)) || '?' : 'ohne Zuständigen' };
+    }
+    return { key: 'all', label: '' };
+  };
   if (group) {
+    const byKey = new Map<string, (typeof grouped)[number]>();
     for (const h of hits) {
-      const key = (h.p?.id || '_') + h.i.projectId;
-      let g = grouped.find((x) => x.key === key);
+      const { key, label } = groupOf(h);
+      let g = byKey.get(key);
       if (!g) {
-        g = { key, proj: h.i.projectId, prot: h.p, list: [] };
+        g = { key, proj: h.i.projectId, prot: groupBy === 'protokoll' ? h.p : undefined, label, list: [] };
+        byKey.set(key, g);
         grouped.push(g);
       }
       g.list.push(h);
     }
-  } else grouped.push({ key: 'all', proj: '', list: hits });
+    if (groupBy !== 'protokoll') {
+      const empty = (g: (typeof grouped)[number]) => (g.key === '' ? 1 : 0);
+      grouped.sort((a, b) => empty(a) - empty(b) || (groupDir === 'az' ? 1 : -1) * a.label.localeCompare(b.label, 'de', { numeric: true }));
+    } else if (groupDir === 'za') grouped.reverse();
+  } else grouped.push({ key: 'all', proj: '', label: '', list: hits });
 
   const commitQuery = () => {
     const t = q.trim();
@@ -279,13 +336,18 @@ export function SearchPage() {
     return s.split(re).map((part, k) => (k % 2 ? <mark key={k}>{part}</mark> : part));
   };
 
-  const exportPdf = async () => {
-    setBusy('PDF …');
-    const w = window.open('', '_blank');
-    try {
+  const buildPdf = async (): Promise<Blob> => {
+    {
       const body: any[] = [['Nr.', 'Kurztext / letzter Eintrag', 'Firma', 'Status', 'Frist'].map((t) => ({ text: t, bold: true, fontSize: 8, fillColor: '#e1ebf5' }))];
       for (const g of grouped) {
-        if (group) body.push([{ text: `${projMap.get(g.proj)?.name || ''}${g.prot ? ' – ' + g.prot.code + ' ' + (g.prot.title || '') : ''}`, bold: true, fontSize: 9, colSpan: 5, margin: [0, 4, 0, 0] }, '', '', '', '']);
+        if (group)
+          body.push([
+            { text: groupBy === 'protokoll' ? `${projMap.get(g.proj)?.name || ''}${g.prot ? ' – ' + g.prot.code + ' ' + (g.prot.title || '') : ''}` : `${g.label} (${g.list.length})`, bold: true, fontSize: 9, colSpan: 5, margin: [0, 4, 0, 0] },
+            '',
+            '',
+            '',
+            '',
+          ]);
         for (const { i } of g.list) {
           const lastText = (() => {
             const es = live<Entry>(entR).filter((e) => e.itemId === i.id).sort((a, b) => b.date.localeCompare(a.date));
@@ -301,7 +363,7 @@ export function SearchPage() {
         }
       }
       const logo = settings.logoFileId ? await imageDataUrl(settings.logoFileId) : await defaultLogo();
-      const crit = [q && `Suche: „${q}“`, f.project && 'Projekt: ' + (projMap.get(f.project)?.name || ''), activeFilters ? `${activeFilters} Filter aktiv` : ''].filter(Boolean).join(' · ');
+      const crit = [q && `Suche: „${q}“`, f.project && 'Projekt: ' + (projMap.get(f.project)?.name || ''), activeFilters ? `${activeFilters} Filter aktiv` : '', group ? 'gruppiert nach ' + GROUP_LABEL[groupBy] : ''].filter(Boolean).join(' · ');
       const doc = {
         pageSize: 'A4',
         pageOrientation: 'landscape',
@@ -315,12 +377,39 @@ export function SearchPage() {
           { table: { headerRows: 1, widths: [62, '*', 120, 70, 50], body, dontBreakRows: true }, layout: { hLineWidth: () => 0.4, vLineWidth: () => 0, hLineColor: () => '#d0d5dd', paddingTop: () => 3, paddingBottom: () => 3 } },
         ],
       };
-      const blob: Blob = await makePdfBlob(doc);
-      const url = URL.createObjectURL(blob);
+      return (await makePdfBlob(doc)) as Blob;
+    }
+  };
+  const exportPdf = async () => {
+    setBusy('PDF …');
+    const w = window.open('', '_blank');
+    try {
+      const url = URL.createObjectURL(await buildPdf());
       if (w) w.location.href = url;
       else location.href = url;
     } catch (e: any) {
       w?.close();
+      alert('PDF konnte nicht erstellt werden: ' + e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+  // Projekt, unter dem das Suchergebnis abgelegt wird (gewähltes Projekt oder das gemeinsame Projekt aller Treffer)
+  const targetProject = (() => {
+    const id = f.project || (hits.length && hits.every((h) => h.i.projectId === hits[0].i.projectId) ? hits[0].i.projectId : '');
+    return id ? projMap.get(id) : undefined;
+  })();
+  const storePdf = async (andSend: boolean) => {
+    if (!targetProject) return alert('Bitte zuerst links ein Projekt wählen – das PDF wird unter „Pläne & Dokumente → Suchergebnisse“ dieses Projekts abgelegt.');
+    setBusy('PDF …');
+    try {
+      const blob = await buildPdf();
+      const name = `${targetProject.number ? targetProject.number + ' - ' : ''}Suchergebnis ${fmtDate(today)}${q ? ' ' + q.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 40) : ''}.pdf`.replace(/\s+/g, ' ');
+      const fileId = await addFile(new File([blob], name, { type: 'application/pdf' }), targetProject.id, name, { keepOriginal: true });
+      await save<FileMeta>('file', fileId, { origin: 'suche', date: today });
+      if (andSend) setSending({ project: targetProject, fileId, name });
+      else alert('Unter „Pläne & Dokumente → Suchergebnisse“ abgelegt.');
+    } catch (e: any) {
       alert('PDF konnte nicht erstellt werden: ' + e.message);
     } finally {
       setBusy('');
@@ -421,22 +510,64 @@ export function SearchPage() {
               <option value="alt">Älteste zuerst</option>
               <option value="nr">nach Nummer</option>
             </select>
-            <button className={'btn small' + (group ? ' on' : '')} onClick={() => setGroup(!group)} title="Nach Projekt und Protokoll gruppieren">
+            <span className="srch-grp" title="Gruppierung">
               <i className="fa-solid fa-layer-group" />
-            </button>
-            <button className="btn small red" onClick={exportPdf} disabled={!hits.length || !!busy} title="Ergebnis als PDF">
+              <select className="g-zoom" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
+                {(Object.keys(GROUP_LABEL) as GroupBy[]).map((k) => (
+                  <option key={k} value={k}>
+                    {GROUP_LABEL[k]}
+                  </option>
+                ))}
+              </select>
+              {group && (
+                <button className="btn small" onClick={() => setGroupDir(groupDir === 'az' ? 'za' : 'az')} title="Reihenfolge der Gruppen">
+                  {groupDir === 'az' ? 'A→Z' : 'Z→A'}
+                </button>
+              )}
+            </span>
+            <span className="seg">
+              <button className={'btn small' + (view === 'liste' ? ' on' : '')} onClick={() => setView('liste')} title="Liste">
+                <i className="fa-solid fa-list" />
+              </button>
+              <button className={'btn small' + (view === 'gantt' ? ' on' : '')} onClick={() => setView('gantt')} title="Balkenplan der Fristen">
+                <i className="fa-solid fa-chart-gantt" />
+              </button>
+            </span>
+            {busy && <span className="badge orange">{busy}</span>}
+            <button className="btn small red" onClick={exportPdf} disabled={!hits.length || !!busy} title="Ergebnis als PDF anzeigen">
               <i className="fa-solid fa-file-pdf" /> PDF
             </button>
+            <button className="btn small" onClick={() => storePdf(false)} disabled={!hits.length || !!busy} title="PDF unter „Pläne & Dokumente → Suchergebnisse“ des Projekts ablegen">
+              <i className="fa-solid fa-box-archive" />
+            </button>
+            <button className="btn small" onClick={() => storePdf(true)} disabled={!hits.length || !!busy} title="PDF ablegen und per E-Mail an Projektbeteiligte senden">
+              <i className="fa-regular fa-paper-plane" /> Senden
+            </button>
           </div>
-          <div className="srch-list">
+          {view === 'gantt' && (
+            <SearchGantt
+              groups={grouped.map((g) => ({ key: g.key, label: group ? (groupBy === 'protokoll' ? (g.prot ? `${g.prot.code} ${g.prot.title || ''}` : 'ohne Protokoll') + (!f.project ? ' · ' + (projMap.get(g.proj)?.name || '') : '') : g.label) : '', list: g.list.map((h) => h.i) }))}
+              companyName={(id) => companyMap.get(id)?.name || ''}
+              onOpen={(i) => {
+                const p = latestProt.get(i.id);
+                nav(`/p/${i.projectId}?${p ? 'p=' + p.id + '&' : ''}i=${i.id}`);
+              }}
+            />
+          )}
+          <div className="srch-list" style={view === 'gantt' ? { display: 'none' } : undefined}>
             <div className="srch-cnt">{hits.length === 1 ? '1 Treffer' : `${hits.length} Treffer`}</div>
             {grouped.map((g) => (
               <div key={g.key}>
-                {group && (
+                {group && groupBy === 'protokoll' && (
                   <div className="srch-gh">
                     <i className="fa-regular fa-clipboard" /> {g.prot ? `${g.prot.code} ${g.prot.title || ''}` : 'ohne Protokoll'}
                     {!f.project && <span className="muted"> · {projMap.get(g.proj)?.name}</span>}
                     {g.prot && <span className="muted small"> · {fmtDate(g.prot.date)}</span>}
+                  </div>
+                )}
+                {group && groupBy !== 'protokoll' && (
+                  <div className="srch-gh">
+                    <i className="fa-solid fa-layer-group" /> {g.label} <span className="muted small">· {g.list.length}</span>
                   </div>
                 )}
                 {g.list.map(({ i, p, date }) => {
@@ -469,6 +600,122 @@ export function SearchPage() {
             {!hits.length && <div className="empty">Keine Treffer. Suchbegriff oder Filter ändern.</div>}
           </div>
         </section>
+      </div>
+      {sending && (
+        <SendFilesDialog
+          project={sending.project}
+          files={[{ id: sending.fileId, filename: sending.name }]}
+          kind="suche"
+          title="Suchergebnis versenden"
+          subject={`${sending.project.name} – ${sending.name.replace(/\.pdf$/i, '')}`}
+          body={`Sehr geehrte Damen und Herren,\n\nanbei übermitteln wir Ihnen eine Aufstellung der Punkte zum Projekt ${sending.project.name} (Stand ${fmtDate(today)}).\n\nMit freundlichen Grüßen\n${settings.companyName}`}
+          onClose={() => setSending(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Balkenplan der Fristen
+const MON = ['Jän', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+function SearchGantt({ groups, companyName, onOpen }: { groups: { key: string; label: string; list: Item[] }[]; companyName: (id: string) => string; onOpen: (i: Item) => void }) {
+  const [ppd, setPpd] = useState<number>(() => load(LS + '.gppd', 4));
+  useEffect(() => store(LS + '.gppd', ppd), [ppd]);
+  const today = todayIso();
+  const all = groups.flatMap((g) => g.list);
+  const dated = all.filter((i) => i.dueFrom || i.dueTo);
+  if (!dated.length) return <div className="empty">Keiner der Treffer hat eine Frist („zu erledigen von/bis“) – der Balkenplan bleibt leer.</div>;
+  const dates = dated.flatMap((i) => [i.dueFrom, i.dueTo].filter(Boolean) as string[]).concat(today).sort();
+  const from = addDays(dates[0].slice(0, 8) + '01', 0);
+  const to = addDays(dates[dates.length - 1], 21);
+  const days = daysBetween(from, to) + 1;
+  const W = days * ppd;
+  const X = (iso: string) => daysBetween(from, iso) * ppd;
+  const months: { x: number; w: number; label: string }[] = [];
+  for (let m = from; m <= to; ) {
+    const y = +m.slice(0, 4),
+      mo = +m.slice(5, 7);
+    const next = `${mo === 12 ? y + 1 : y}-${String((mo % 12) + 1).padStart(2, '0')}-01`;
+    months.push({ x: X(m), w: daysBetween(m, next) * ppd, label: `${MON[mo - 1]} ${String(y).slice(2)}` });
+    m = next;
+  }
+  const weeks: { x: number; label: string }[] = [];
+  if (ppd >= 3) for (let w = addDays(from, (8 - (new Date(from + 'T12:00:00Z').getUTCDay() || 7)) % 7); w <= to; w = addDays(w, 7)) weeks.push({ x: X(w), label: 'KW' + isoWeek(w) });
+  const rows: ({ kind: 'g'; label: string; n: number } | { kind: 'i'; i: Item })[] = [];
+  for (const g of groups) {
+    const list = g.list.filter((i) => i.dueFrom || i.dueTo);
+    if (!list.length) continue;
+    if (g.label) rows.push({ kind: 'g', label: g.label, n: list.length });
+    for (const i of [...list].sort((a, b) => (a.dueFrom || a.dueTo || '').localeCompare(b.dueFrom || b.dueTo || ''))) rows.push({ kind: 'i', i });
+  }
+  const RH = 28;
+  return (
+    <div className="sg">
+      <div className="sg-tb">
+        <span className="small muted">
+          {dated.length} von {all.length} Treffern mit Frist{all.length > dated.length ? ' (ohne Frist ausgeblendet)' : ''}
+        </span>
+        <span className="grow" />
+        <select className="g-zoom" value={ppd >= 10 ? 'tag' : ppd >= 3 ? 'woche' : 'monat'} onChange={(e) => setPpd(e.target.value === 'tag' ? 16 : e.target.value === 'woche' ? 4 : 1.4)}>
+          <option value="tag">Tage</option>
+          <option value="woche">Wochen</option>
+          <option value="monat">Monate</option>
+        </select>
+      </div>
+      <div className="sg-wrap">
+        <div className="sg-left">
+          <div className="sg-head">Punkt</div>
+          {rows.map((r, k) =>
+            r.kind === 'g' ? (
+              <div key={k} className="sg-row sg-g" style={{ height: RH }}>
+                {r.label} <span className="muted small">· {r.n}</span>
+              </div>
+            ) : (
+              <div key={k} className="sg-row" style={{ height: RH }} onClick={() => onOpen(r.i)} title={r.i.title}>
+                <i className={'fa-solid ' + STATUS_ICON[r.i.status]} /> <span className="pfx">{r.i.code}</span> {r.i.title}
+              </div>
+            ),
+          )}
+        </div>
+        <div className="sg-right">
+          <div className="sg-scale" style={{ width: W }}>
+            {months.map((m, k) => (
+              <div key={k} className="sg-m" style={{ left: m.x, width: m.w }}>
+                {m.w > 30 ? m.label : ''}
+              </div>
+            ))}
+            {weeks.map((w, k) => (
+              <div key={k} className="sg-w" style={{ left: w.x }}>
+                {ppd * 7 > 34 ? w.label : ''}
+              </div>
+            ))}
+          </div>
+          <div className="sg-body" style={{ width: W, height: rows.length * RH }}>
+            {months.map((m, k) => (
+              <div key={k} className="sg-vl" style={{ left: m.x }} />
+            ))}
+            <div className="sg-today" style={{ left: X(today) + ppd / 2 }} title={'Heute ' + fmtDate(today)} />
+            {rows.map((r, k) => {
+              if (r.kind === 'g') return <div key={k} className="sg-gband" style={{ top: k * RH, height: RH }} />;
+              const i = r.i;
+              const a = i.dueFrom || i.dueTo!;
+              const b = i.dueTo || i.dueFrom!;
+              const open = i.status === 'offen' || i.status === 'behoben';
+              const over = open && b < today;
+              const cls = 'sg-bar st-' + i.status + (over ? ' over' : '');
+              const lbl = `${i.companyId ? companyName(i.companyId) : 'Projektteam'} · ${fmtDate(a)}${a !== b ? ' – ' + fmtDate(b) : ''}`;
+              return a === b ? (
+                <div key={k} className={cls + ' ms'} style={{ left: X(a) + ppd / 2 - 6, top: k * RH + RH / 2 - 6 }} title={`${i.code} ${i.title}\n${lbl}`} onClick={() => onOpen(i)}>
+                  <span className="sg-lbl">{lbl}</span>
+                </div>
+              ) : (
+                <div key={k} className={cls} style={{ left: X(a), width: Math.max(4, X(b) - X(a) + ppd), top: k * RH + 7, height: RH - 14 }} title={`${i.code} ${i.title}\n${lbl}`} onClick={() => onOpen(i)}>
+                  <span className="sg-lbl">{lbl}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );
