@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { extractPdf } from '../pdfextract';
-import { importProtocol, ensureProtocolType, splitProjectTitle, type ImportResult } from '../importer';
+import { importProtocol, ensureProtocolType, splitProjectTitle, bmBlocker, type ImportResult } from '../importer';
 import { useProjects, useSettings } from '../data';
-import { save } from '../db';
+import { save, remove } from '../db';
 import { SyncBadge, useUser } from '../App';
 import { parseBaumaster, fmtDate, type BmProtocol, type Project } from '../../../shared/src/index';
 
@@ -13,6 +13,8 @@ interface Parsed {
   error?: string;
   typeKey: string;
   result?: ImportResult;
+  /** nicht importierbar (Grund) */
+  blocked?: string;
 }
 
 export function ImportPage() {
@@ -26,6 +28,36 @@ export function ImportPage() {
   const [newProj, setNewProj] = useState({ number: '', name: '', address: '', clientName: '', clientAddress: '' });
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ companies: string[]; contacts: string[]; items: number; skipped: string[] } | null>(null);
+
+  // Vorschau: was würde im gewählten Zielprojekt neu angelegt?
+  useEffect(() => {
+    let stop = false;
+    setPreview(null);
+    const todo = list.filter((x) => x.bm && !x.result && !x.blocked);
+    if (!todo.length || !target || done || busy) return;
+    (async () => {
+      const companies = new Set<string>(),
+        contacts = new Set<string>(),
+        skipped: string[] = [];
+      let items = 0;
+      for (const p of todo) {
+        try {
+          const r = await importProtocol(p.bm!, target === 'neu' ? '' : target, p.typeKey, undefined, { dryRun: true });
+          if (r.skipped) skipped.push(r.skipped);
+          r.newCompanyNames.forEach((n) => companies.add(n));
+          r.newContactNames.forEach((n) => contacts.add(n));
+          items += r.createdItems;
+        } catch {
+          /* Vorschau ist nur ein Hinweis */
+        }
+      }
+      if (!stop) setPreview({ companies: [...companies], contacts: [...contacts], items, skipped });
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [list, target, done, busy]);
 
   const read = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -36,7 +68,7 @@ export function ImportPage() {
       try {
         const bm = parseBaumaster(await extractPdf(await f.arrayBuffer()));
         const t = settings.protocolTypes.find((x) => x.prefix.toUpperCase() === bm.prefix.toUpperCase());
-        out.push({ file: f, bm, typeKey: t?.key || '' });
+        out.push({ file: f, bm, typeKey: t?.key || '', blocked: bmBlocker(bm) || undefined });
       } catch (e: any) {
         out.push({ file: f, error: 'PDF konnte nicht gelesen werden: ' + e.message, typeKey: '' });
       }
@@ -58,29 +90,39 @@ export function ImportPage() {
 
   const run = async () => {
     let pid = target;
-    if (pid === 'neu') {
+    const created = pid === 'neu';
+    if (created) {
       if (!newProj.name) return alert('Bitte einen Projektnamen eingeben.');
       pid = await save<Project>('project', null, { ...newProj, archived: false, memberUserIds: [user.id], participants: [] });
     }
     const next = [...list];
+    let imported = 0;
     for (let k = 0; k < next.length; k++) {
       const p = next[k];
-      if (!p.bm || p.result) continue;
+      if (!p.bm || p.result || p.blocked) continue;
       setBusy(`Importiere ${p.bm.code} (${k + 1}/${next.length}) …`);
-      let typeKey = p.typeKey;
-      if (!typeKey) typeKey = (await ensureProtocolType(p.bm)).key;
       try {
+        const typeKey = p.typeKey || (await ensureProtocolType(p.bm)).key;
+        p.typeKey = typeKey;
+        p.error = undefined;
         p.result = await importProtocol(p.bm, pid, typeKey, p.file);
+        if (!p.result.skipped) imported++;
       } catch (e: any) {
-        p.error = 'Import fehlgeschlagen: ' + e.message;
+        p.error = 'Import fehlgeschlagen, nichts übernommen: ' + (e?.message || e);
       }
       setList([...next]);
     }
     setBusy('');
+    // neu angelegtes Projekt wieder entfernen, wenn kein einziges Protokoll übernommen wurde
+    if (created && !imported) {
+      await remove('project', pid);
+      return;
+    }
+    if (created) setTarget(pid);
     setDone(pid);
   };
 
-  const ok = list.filter((x) => x.bm);
+  const ok = list.filter((x) => x.bm && !x.blocked && !x.result);
   return (
     <>
       <div className="topbar">
@@ -159,6 +201,7 @@ export function ImportPage() {
                               {w}
                             </div>
                           ))}
+                          {p.blocked && <span className="badge red">Nicht importierbar: {p.blocked}</span>}
                           {p.error && <span className="badge red">{p.error}</span>}
                         </td>
                       </>
@@ -201,6 +244,33 @@ export function ImportPage() {
                       <input value={newProj[k]} onChange={(e) => setNewProj({ ...newProj, [k]: e.target.value })} />
                     </label>
                   ))}
+                </div>
+              )}
+              {preview && (
+                <div className="notice" style={{ marginTop: 12 }}>
+                  <b>Vorschau:</b> {preview.items} neue Punkte
+                  {preview.companies.length ? (
+                    <>
+                      {' '}
+                      · <b>{preview.companies.length} neue Firmen:</b> {preview.companies.join(', ')}
+                    </>
+                  ) : (
+                    ' · keine neuen Firmen'
+                  )}
+                  {preview.contacts.length ? (
+                    <>
+                      {' '}
+                      · <b>{preview.contacts.length} neue Kontakte:</b> {preview.contacts.join(', ')}
+                    </>
+                  ) : (
+                    ' · keine neuen Kontakte'
+                  )}
+                  {preview.skipped.map((x) => (
+                    <div key={x} className="small">
+                      Wird übersprungen: {x}
+                    </div>
+                  ))}
+                  <div className="small muted">Firmen werden auch bei abweichender Schreibweise der Rechtsform (z. B. „GmbH“ / „Ges.m.b.H.“) als vorhanden erkannt.</div>
                 </div>
               )}
               <div style={{ marginTop: 12 }}>

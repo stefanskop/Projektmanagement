@@ -444,3 +444,34 @@ export function sameCompany(a: { name: string; email?: string; zip?: string; cit
   if (samePlace && common >= 1 && (ca.startsWith(cb + ' ') || cb.startsWith(ca + ' ')) && Math.min(ca.length, cb.length) >= 6) return true;
   return false;
 }
+
+// ---------------------------------------------------------------- Firma zu einem Namen finden (für alle Importe)
+type CoLike = { id: string; name: string; email?: string | null; zip?: string | null; city?: string | null; address?: string | null; web?: string | null };
+/**
+ * Vorhandene Firma zu einem Namen aus einer Importdatei suchen.
+ * Reihenfolge: gleicher Name → gleicher Kernname ohne Rechtsform („XY GmbH“ = „XY Ges.m.b.H.“) → sameCompany (Mail-Domain/Ort).
+ * Mit `loose` zusätzlich: alle Namenswörter kommen in genau EINER Firma vor („Mayr“ → „Elektro Mayr GmbH“), nie bei mehreren Treffern.
+ */
+export function findCompany<T extends CoLike>(name: string, companies: T[], opts: { email?: string; address?: string; loose?: boolean } = {}): T | undefined {
+  const n = clean(name).toLowerCase();
+  if (!n) return undefined;
+  const exact = companies.find((c) => clean(c.name).toLowerCase() === n);
+  if (exact) return exact;
+  const core = coreName(name);
+  if (!core) return undefined;
+  const byCore = companies.filter((c) => coreName(c.name) === core);
+  if (byCore.length === 1) return byCore[0];
+  const probe = { name, email: opts.email, address: opts.address };
+  if (byCore.length > 1) return byCore.find((c) => sameCompany(probe, c as any)) || byCore[0];
+  const similar = companies.find((c) => sameCompany(probe, c as any));
+  if (similar) return similar;
+  if (opts.loose && core.replace(/\s/g, '').length >= 4) {
+    const words = core.split(' ');
+    const hits = companies.filter((c) => {
+      const cw = new Set(coreName(c.name).split(' '));
+      return words.every((w) => cw.has(w));
+    });
+    if (hits.length === 1) return hits[0];
+  }
+  return undefined;
+}

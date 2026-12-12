@@ -1,7 +1,7 @@
 // 05 Terminplan: Vorgangstabelle + Balkendiagramm (wie MS Project), Kalender, Basisplan, Import/Export MS Project
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { save, remove } from '../db';
+import { save, remove, saveMany } from '../db';
 import { useProjectData, useGlobal, useSettings, addFile } from '../data';
 import { Modal, DateInput } from '../components/ui';
 import { rememberProject } from '../App';
@@ -47,6 +47,9 @@ import {
   type Project,
   type Company,
   type Plan,
+  type PlanVersion,
+  type RecordType,
+  findCompany,
   type LinkType,
   type TaskConstraint,
 } from '../../../shared/src/index';
@@ -1909,13 +1912,11 @@ function CalendarDialog({ schedule, calc, onClose }: { schedule: Schedule; calc:
 
 // ------------------------------------------------------------------ Import MS Project
 function matchCompany(values: string[], companies: Company[]) {
+  // gleicher bzw. Kernname, sonst eindeutiger Treffer aller Namenswörter – keine Teilwort-Zuordnung mehr („Elektro…“ → beliebige Firma)
   for (const v of values) {
-    const s = v.trim().toLowerCase();
-    if (s.length < 3) continue;
-    const exact = companies.find((c) => c.name.trim().toLowerCase() === s);
-    if (exact) return exact.id;
-    const part = companies.find((c) => c.name.toLowerCase().includes(s) || (c.name.length >= 4 && s.includes(c.name.toLowerCase())));
-    if (part) return part.id;
+    if (v.trim().length < 3) continue;
+    const c = findCompany(v, companies, { loose: true });
+    if (c) return c.id;
   }
   return null;
 }
@@ -1952,6 +1953,16 @@ export function ImportDialog({ d, current, onClose, onDone }: { d: D; current: S
   const run = async () => {
     if (!imp || !file) return;
     setBusy('Importiere …');
+    setErr('');
+    try {
+      setResult(await doImport(imp, file));
+    } catch (e: any) {
+      setErr('Import fehlgeschlagen: ' + (e?.message || e) + (target === 'replace' ? ' – der bisherige Terminplan ist unverändert.' : ''));
+    } finally {
+      setBusy('');
+    }
+  };
+  const doImport = async (imp: MspImport, file: File): Promise<string[]> => {
     const pid = project.id;
     // einzelne Feiertage aus MS Project, die ohnehin gesetzliche Feiertage sind, nicht doppelt übernehmen
     const atDays = new Set<string>();
@@ -1965,26 +1976,30 @@ export function ImportDialog({ d, current, onClose, onDone }: { d: D; current: S
       free: cal.ms ? msFree.map((x) => ({ ...x, label: x.label || 'MS Project' })) : [],
       extraWork: cal.ms ? imp.calendar?.extraWork || [] : [],
     };
-    // Originaldatei unter Pläne & Dokumente → Terminpläne ablegen
+    // Originaldatei unter Pläne & Dokumente → Terminpläne ablegen (gleiche Datei erneut → neuer Index statt zweitem Eintrag)
     const folder = 'Terminpläne';
+    const planName = file.name.replace(/\.[^.]+$/, '');
     const fileId = await addFile(file, pid, file.name, { keepOriginal: true });
-    if (!(project.planFolders || []).includes(folder)) await save<Project>('project', pid, { planFolders: [...(project.planFolders || []), folder] });
-    await save<Plan>('plan', null, { folder, name: file.name.replace(/\.[^.]+$/, ''), index: '', scale: '', planDate: todayIso(), keywords: 'MS Project', location: '', active: true, fileId, mime: file.type || 'application/xml', versions: [] }, pid);
-    let sid: string;
+    const mime = file.type || 'application/xml';
+    const batch: { type: RecordType; id: string | null; set: Record<string, unknown>; projectId?: string | null }[] = [];
+    if (!(project.planFolders || []).includes(folder)) batch.push({ type: 'project', id: pid, set: { planFolders: [...(project.planFolders || []), folder] } });
+    const prevPlan = d.plans.find((p) => p.folder === folder && p.name === planName);
+    if (prevPlan) {
+      const old: PlanVersion = { index: prevPlan.index, fileId: prevPlan.fileId, mime: prevPlan.mime, planDate: prevPlan.planDate, uploadedAt: prevPlan.updatedAt || prevPlan.createdAt || new Date().toISOString() };
+      batch.push({ type: 'plan', id: prevPlan.id, set: { fileId, mime, planDate: todayIso(), versions: [old, ...(prevPlan.versions || [])] } });
+    } else
+      batch.push({ type: 'plan', id: null, set: { folder, name: planName, index: '', scale: '', planDate: todayIso(), keywords: 'MS Project', location: '', active: true, fileId, mime, versions: [] }, projectId: pid });
     const source = { fileId, name: file.name, importedAt: new Date().toISOString() };
+    const sid = target === 'replace' && current ? current.id : crypto.randomUUID();
     if (target === 'replace' && current) {
-      sid = current.id;
-      for (const t of d.tasks.filter((t) => t.scheduleId === sid)) await remove('task', t.id);
-      await save<Schedule>('schedule', sid, { name: name || current.name, start: imp.start || current.start, calendar, statusDate: imp.statusDate, source });
-    } else {
-      sid = await save<Schedule>('schedule', null, { name: name || 'Terminplan', start: imp.start || todayIso(), calendar, statusDate: imp.statusDate, source }, pid);
-    }
+      for (const t of d.tasks.filter((t) => t.scheduleId === sid)) batch.push({ type: 'task', id: t.id, set: { deleted: true } });
+      batch.push({ type: 'schedule', id: sid, set: { name: name || current.name, start: imp.start || current.start, calendar, statusDate: imp.statusDate, source } });
+    } else batch.push({ type: 'schedule', id: sid, set: { name: name || 'Terminplan', start: imp.start || todayIso(), calendar, statusDate: imp.statusDate, source }, projectId: pid });
     const ids = new Map(imp.tasks.map((t) => [t.uid, crypto.randomUUID()]));
     const firmaKeys = (fields: Record<string, string>) => Object.entries(fields).filter(([k]) => /firma|unternehm|ausf|auftragn|gewerk|an\b/i.test(k)).map(([, v]) => v);
     const records: Task[] = [];
     let matched = 0;
     for (const [i, t] of imp.tasks.entries()) {
-      setBusy(`Importiere ${i + 1}/${imp.tasks.length} …`);
       const companyId = matchCompany([...firmaKeys(t.fields), ...t.resources], companies);
       if (companyId) matched++;
       const fields = { ...t.fields, ...(t.resources.length ? { Ressourcen: t.resources.join(', ') } : {}), ...(t.wbs ? { PSP: t.wbs } : {}) };
@@ -2010,28 +2025,30 @@ export function ImportDialog({ d, current, onClose, onDone }: { d: D; current: S
         fields,
         msUid: t.uid,
       };
-      await saveTask(ids.get(t.uid)!, rec, pid);
+      batch.push({ type: 'task', id: ids.get(t.uid)!, set: rec as Record<string, unknown>, projectId: pid });
       records.push({ ...(rec as Task), id: ids.get(t.uid)!, type: 'task', projectId: pid });
     }
+    // alles in einem Schritt speichern: entweder vollständig oder gar nicht (beim Ersetzen bleiben die alten Vorgänge sonst erhalten)
+    setBusy(`Speichere ${imp.tasks.length} Vorgänge …`);
+    await saveMany(batch);
+    onDone(sid);
     // Vergleich mit den Terminen aus MS Project
     const calc = computeSchedule({ start: imp.start, calendar }, records);
     const diff = imp.tasks.filter((t) => {
       const c = calc.map.get(ids.get(t.uid)!);
       return c && !c.summary && t.start && (c.start !== t.start || c.finish !== t.finish);
     });
-    const msg = [
+    return [
       `${imp.tasks.length} Vorgänge importiert (${imp.tasks.filter((t) => t.summary).length} Sammelvorgänge, ${imp.tasks.filter((t) => t.milestone).length} Meilensteine, ${imp.tasks.reduce((n, t) => n + t.preds.length, 0)} Verknüpfungen).`,
       matched ? `${matched} Vorgängen wurde eine Firma aus Ihren Kontakten zugeordnet.` : 'Firmen konnten nicht automatisch zugeordnet werden (in der Tabelle in der Spalte „Firma“ wählbar).',
       imp.tasks.some((t) => t.baseline) ? 'Basisplan aus MS Project übernommen.' : '',
+      prevPlan ? `Die Datei „${file.name}“ lag bereits unter Terminpläne – sie wurde dort als neuer Stand abgelegt (frühere Stände bleiben erhalten).` : '',
       diff.length
         ? `Hinweis: Bei ${diff.length} Vorgängen weichen die berechneten Termine von MS Project ab – meist wegen des Kalenders (Feiertage/Weihnachtspause, die in MS Project nicht eingetragen sind). Erste Abweichung: „${diff[0].name}“ MS Project ${fmtDate(diff[0].start)}–${fmtDate(diff[0].finish)}, hier ${fmtDate(calc.map.get(ids.get(diff[0].uid)!)!.start)}–${fmtDate(calc.map.get(ids.get(diff[0].uid)!)!.finish)}.`
         : 'Alle Termine stimmen mit MS Project überein.',
       ...imp.warnings.slice(0, 8),
       imp.warnings.length > 8 ? `… und ${imp.warnings.length - 8} weitere Hinweise` : '',
     ].filter(Boolean);
-    setBusy('');
-    setResult(msg);
-    onDone(sid);
   };
   if (result)
     return (
