@@ -1,11 +1,14 @@
 // Überträgt ein gelesenes Baumaster-Protokoll in die Datenbank
-import { ldb, save } from './db';
+import { ldb, save, saveMany } from './db';
 import { addFile } from './data';
 import {
   normalize,
   bmBlocksToRichText,
   richTextToPlain,
   makeSnapshot,
+  findCompany,
+  uuid,
+  type RecordType,
   type BmProtocol,
   type AnyRecord,
   type Company,
@@ -27,6 +30,18 @@ export interface ImportResult {
   updatedItems: number;
   newContacts: number;
   newCompanies: number;
+  /** Namen der neu anzulegenden Firmen / Kontakte (für die Vorschau) */
+  newCompanyNames: string[];
+  newContactNames: string[];
+}
+
+type Write = { type: RecordType; id: string | null; set: Record<string, unknown>; projectId?: string | null };
+
+/** Ist das gelesene PDF importierbar? (sonst Grund) */
+export function bmBlocker(bm: BmProtocol): string | null {
+  if (!bm.code) return 'Keine Protokollnummer erkannt – vermutlich kein Baumaster-Protokoll (oder ein Scan ohne Text).';
+  if (!bm.items.length && !bm.participants.length) return 'Weder Punkte noch Beteiligte erkannt – vermutlich kein Baumaster-Protokoll.';
+  return null;
 }
 
 export async function ensureProtocolType(bm: BmProtocol): Promise<ProtocolTypeDef> {
@@ -38,12 +53,20 @@ export async function ensureProtocolType(bm: BmProtocol): Promise<ProtocolTypeDe
   return t;
 }
 
-export async function importProtocol(bm: BmProtocol, projectId: string, typeKey: string, original?: File): Promise<ImportResult> {
-  const res: ImportResult = { createdItems: 0, updatedItems: 0, newContacts: 0, newCompanies: 0 };
+/**
+ * Baumaster-Protokoll übernehmen. Alle Änderungen werden gesammelt und in EINEM Schritt gespeichert –
+ * bricht etwas ab, bleibt nichts Halbes zurück. Mit `dryRun` wird nur ermittelt, was passieren würde (Vorschau).
+ * `projectId` darf beim dryRun leer sein (neues Projekt).
+ */
+export async function importProtocol(bm: BmProtocol, projectId: string, typeKey: string, original?: File, opts: { dryRun?: boolean } = {}): Promise<ImportResult> {
+  const res: ImportResult = { createdItems: 0, updatedItems: 0, newContacts: 0, newCompanies: 0, newCompanyNames: [], newContactNames: [] };
   const all = (await ldb.records.toArray()).filter((r) => !r.deleted).map((r) => normalize(r as AnyRecord));
   const settings = normalize((all.find((r) => r.type === 'settings') || { id: 'settings', type: 'settings' }) as Settings);
-  const type = settings.protocolTypes.find((t) => t.key === typeKey)!;
-  const project = all.find((r) => r.id === projectId) as Project;
+  const type = settings.protocolTypes.find((t) => t.key === typeKey);
+  if (!type && !opts.dryRun) throw new Error('Protokollart nicht gefunden');
+  const mode = type?.mode || 'fortlaufend';
+  const project = all.find((r) => r.id === projectId && r.type === 'project') as Project | undefined;
+  if (!project && !opts.dryRun) throw new Error('Zielprojekt nicht gefunden');
   const companies = all.filter((r) => r.type === 'company') as Company[];
   const contacts = all.filter((r) => r.type === 'contact') as Contact[];
   const protocols = all.filter((r) => r.type === 'protocol' && r.projectId === projectId) as Protocol[];
@@ -54,21 +77,26 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
     res.skipped = `${bm.code} ist in diesem Projekt bereits vorhanden`;
     return res;
   }
+  const batch: Write[] = [];
+  const put = (type: RecordType, id: string, set: Record<string, unknown>, pid?: string | null) => batch.push({ type, id, set, projectId: pid });
 
   // ---- Firmen & Kontakte ----
-  const companyId = async (name: string): Promise<string | null> => {
+  // Abgleich ohne Rechtsform: „XY GmbH“ = „XY Ges.m.b.H.“ (keine doppelten Firmen mehr)
+  const companyId = (name: string): string | null => {
     if (!name || /^projektteam$/i.test(name.trim())) return null;
-    let c = companies.find((x) => norm(x.name) === norm(name));
+    let c = findCompany(name, companies);
     if (!c) {
-      const id = await save<Company>('company', null, { name: name.trim() });
+      const id = uuid();
       c = { id, type: 'company', name: name.trim() } as Company;
+      put('company', id, { name: name.trim() });
       companies.push(c);
       res.newCompanies++;
+      res.newCompanyNames.push(name.trim());
     }
     return c.id;
   };
   const contactName = (c: Contact) => norm([c.firstName, c.lastName].filter(Boolean).join(' '));
-  const contactId = async (name: string, compId: string | null, extra: Partial<Contact> = {}): Promise<string | null> => {
+  const contactId = (name: string, compId: string | null, extra: Partial<Contact> = {}): string | null => {
     if (!name) return null;
     const email = extra.email ? norm(extra.email) : '';
     let c =
@@ -79,10 +107,14 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
       const parts = name.trim().split(/\s+/);
       const lastName = parts.length > 1 ? parts.pop()! : parts[0];
       const firstName = parts.length ? parts.join(' ') : '';
-      const id = await save<Contact>('contact', null, { firstName, lastName, companyId: compId, ...extra });
-      c = { id, type: 'contact', firstName, lastName, companyId: compId, ...extra } as Contact;
+      const id = uuid();
+      const set = { firstName, lastName, companyId: compId, ...extra };
+      for (const k of Object.keys(set) as (keyof typeof set)[]) if (set[k] === undefined) delete set[k];
+      put('contact', id, set);
+      c = { id, type: 'contact', ...set } as Contact;
       contacts.push(c);
       res.newContacts++;
+      res.newContactNames.push(name.trim());
     } else {
       // fehlende Angaben ergänzen
       const patch: Partial<Contact> = {};
@@ -90,38 +122,40 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
       if (extra.email && !c.email) patch.email = extra.email;
       if (extra.function && !c.function) patch.function = extra.function;
       if (Object.keys(patch).length) {
-        await save<Contact>('contact', c.id, patch);
+        put('contact', c.id, patch as Record<string, unknown>);
         Object.assign(c, patch);
       }
     }
     return c.id;
   };
 
-  const participants = [...project.participants];
+  const participants = [...(project?.participants || [])];
   const attendees: Protocol['attendees'] = [];
   for (const p of bm.participants) {
-    const cid = await companyId(p.company);
-    const id = await contactId(p.name, cid, { phone: p.phone || undefined, email: p.email || undefined, function: p.role || undefined });
+    const cid = companyId(p.company);
+    const id = contactId(p.name, cid, { phone: p.phone || undefined, email: p.email || undefined, function: p.role || undefined });
     if (!id) continue;
     if (!participants.some((x) => x.contactId === id)) participants.push({ contactId: id, role: p.role, defaultDistribution: true });
     if (!attendees.some((a) => a.contactId === id)) attendees.push({ contactId: id, distribution: true, present: false });
   }
   const projectPatch: Partial<Project> = { participants };
-  if (!project.clientName && bm.clientName) projectPatch.clientName = bm.clientName;
-  if (!project.clientAddress && bm.clientAddress) projectPatch.clientAddress = bm.clientAddress;
-  if (!project.address && bm.projectAddress) projectPatch.address = bm.projectAddress;
-  await save<Project>('project', projectId, projectPatch);
+  if (!project?.clientName && bm.clientName) projectPatch.clientName = bm.clientName;
+  if (!project?.clientAddress && bm.clientAddress) projectPatch.clientAddress = bm.clientAddress;
+  if (!project?.address && bm.projectAddress) projectPatch.address = bm.projectAddress;
+  put('project', projectId, projectPatch as Record<string, unknown>);
 
   // ---- Protokoll ----
-  const protocolId = await save<Protocol>(
+  const protocolId = uuid();
+  const protocolIdx = batch.length;
+  put(
     'protocol',
-    null,
+    protocolId,
     {
       typeKey,
-      mode: type.mode,
+      mode,
       seq: bm.seq,
       code: bm.code,
-      title: bm.title || type.name,
+      title: bm.title || type?.name || bm.typeName,
       date: bm.date,
       timeFrom: bm.timeFrom,
       timeTo: bm.timeTo,
@@ -145,11 +179,11 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
   const itemMap = new Map(items.map((i) => [i.id, i]));
   for (const bi of bm.items) {
     const f = bi.fields;
-    const compId = await companyId(f['Firma'] || '');
-    const respId = f['Zuständig'] ? await contactId(f['Zuständig'], compId) : null;
+    const compId = companyId(f['Firma'] || '');
+    const respId = f['Zuständig'] ? contactId(f['Zuständig'], compId) : null;
     const observerIds: string[] = [];
     for (const o of (f['Beobachter'] || '').split(/\s*,\s*/).filter(Boolean)) {
-      const oc = await companyId(o);
+      const oc = companyId(o);
       if (oc) observerIds.push(oc);
     }
     const data: Partial<Item> = {
@@ -166,22 +200,26 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
       dueFrom: bi.dueFrom || null,
       dueTo: bi.dueTo || null,
     };
+    for (const k of Object.keys(data) as (keyof Item)[]) if (data[k] === undefined) delete data[k];
     // vorhandenen Punkt wiederverwenden (gleiche Nummer oder gleicher Titel derselben Protokollart)
     let existing = items.find((i) => i.code === bi.code) || items.find((i) => sameType.has(i.id) && norm(i.title) === norm(bi.title) && i.status !== 'erledigt');
     let itemId: string;
     if (existing) {
       itemId = existing.id;
-      await save<Item>('item', itemId, data);
+      put('item', itemId, data as Record<string, unknown>);
       Object.assign(existing, data);
       res.updatedItems++;
     } else {
-      itemId = await save<Item>('item', null, { ...data, code: bi.code, originProtocolId: protocolId, createdAt: bi.created ? bi.created + 'T08:00:00.000Z' : undefined }, projectId);
+      itemId = uuid();
+      const set: Record<string, unknown> = { ...data, code: bi.code, originProtocolId: protocolId };
+      if (bi.created) set.createdAt = bi.created + 'T08:00:00.000Z';
+      put('item', itemId, set, projectId);
       existing = { id: itemId, type: 'item', projectId, code: bi.code, originProtocolId: protocolId, ...data } as Item;
       items.push(existing);
       res.createdItems++;
     }
     itemMap.set(itemId, existing);
-    itemIds.push(itemId);
+    if (!itemIds.includes(itemId)) itemIds.push(itemId);
     // Einträge (ohne Dubletten)
     const have = new Set(entries.filter((e) => e.itemId === itemId).map((e) => e.date + '|' + norm(richTextToPlain(e.text))));
     for (const be of bi.entries) {
@@ -189,20 +227,23 @@ export async function importProtocol(bm: BmProtocol, projectId: string, typeKey:
       const key = be.date + '|' + norm(richTextToPlain(text));
       if (have.has(key)) continue;
       have.add(key);
-      await save<Entry>('entry', null, { itemId, protocolId, date: be.date || bm.date, text, addendum: be.italic, fileIds: [] }, projectId);
+      put('entry', uuid(), { itemId, protocolId, date: be.date || bm.date, text, addendum: be.italic, fileIds: [] }, projectId);
     }
   }
 
-  const patch: Partial<Protocol> = { itemIds };
-  if (original) {
-    const fid = await addFile(original, projectId, original.name);
-    patch.sourceFileId = fid;
-  }
+  const proto = batch[protocolIdx].set as Partial<Protocol>;
+  proto.itemIds = itemIds;
   if (bm.closed) {
-    const proto = { id: protocolId, itemIds } as Protocol;
-    Object.assign(patch, { status: 'abgeschlossen', closedAt: new Date().toISOString(), snapshot: type.mode === 'fortlaufend' ? makeSnapshot(proto, itemMap) : null });
+    Object.assign(proto, {
+      status: 'abgeschlossen',
+      closedAt: new Date().toISOString(),
+      snapshot: mode === 'fortlaufend' ? makeSnapshot({ id: protocolId, itemIds } as Protocol, itemMap) : null,
+    });
   }
-  await save<Protocol>('protocol', protocolId, patch);
+  if (opts.dryRun) return res;
+
+  if (original) proto.sourceFileId = await addFile(original, projectId, original.name);
+  await saveMany(batch);
   return res;
 }
 

@@ -87,7 +87,7 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
   const [files, setFiles] = useState<string[]>([]);
   const [warn, setWarn] = useState<string[]>([]);
   const [busy, setBusy] = useState('');
-  const [overwrite, setOverwrite] = useState(true);
+  const [overwrite, setOverwrite] = useState(false);
   const [toProject, setToProject] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [show, setShow] = useState<'alle' | 'neu' | 'geaendert'>('alle');
@@ -191,8 +191,19 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
     pAll: plan.reduce((n, x) => n + x.persons.length, 0),
   };
 
+  const [err, setErr] = useState('');
   const run = async () => {
+    setErr('');
     setBusy('Speichere …');
+    try {
+      await doRun();
+    } catch (e: any) {
+      setErr('Import fehlgeschlagen: ' + (e?.message || e) + '. Bereits gespeicherte Teile bleiben erhalten – der Import kann gefahrlos wiederholt werden, vorhandene Einträge werden dabei erkannt.');
+    } finally {
+      setBusy('');
+    }
+  };
+  const doRun = async () => {
     const batch: { type: 'company' | 'contact'; id: string | null; set: Record<string, unknown> }[] = [];
     const newParticipants: { contactId: string; role: string }[] = [];
     for (const x of plan) {
@@ -274,9 +285,14 @@ export function ContactImportDialog({ project, onClose }: { project?: Project; o
       </p>
       <label className="btn">
         <i className="fa-solid fa-folder-open" /> Dateien wählen (PDF, Excel, VCF, CSV)
-        <input type="file" multiple accept=".pdf,.xlsx,.xlsm,.vcf,.csv,application/pdf,text/vcard,text/x-vcard,text/csv" hidden onChange={(e) => read(e.target.files)} />
+        <input type="file" multiple accept=".pdf,.xlsx,.xlsm,.vcf,.csv,application/pdf,text/vcard,text/x-vcard,text/csv" hidden onChange={(e) => (read(e.target.files), (e.target.value = ''))} />
       </label>
       {!!files.length && <span className="small" style={{ marginLeft: 10 }}>{files.join(', ')}</span>}
+      {err && (
+        <div className="notice red" style={{ marginTop: 8 }}>
+          {err}
+        </div>
+      )}
       {warn.map((w, i) => (
         <div key={i} className="notice" style={{ marginTop: 8 }}>
           {w}
