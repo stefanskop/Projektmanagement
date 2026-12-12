@@ -14,6 +14,7 @@ import { backupRoutes } from './backup';
 import { lookupRoutes } from './lookup';
 import { projectBackupRoutes } from './projectbackup';
 import { aiRoutes } from './ai';
+import { aiRechnungRoutes } from './airechnung';
 import { ksvRoutes, scheduleKsv } from './ksv';
 
 
@@ -35,6 +36,7 @@ backupRoutes(app);
 lookupRoutes(app);
 projectBackupRoutes(app);
 aiRoutes(app);
+aiRechnungRoutes(app);
 ksvRoutes(app);
 
 // Web-App ausliefern
@@ -44,7 +46,7 @@ if (clientDir) {
   app.register(fastifyStatic, {
     root: clientDir,
     setHeaders: (res, p) => {
-      if (p.endsWith('index.html') || p.endsWith('sw.js') || p.endsWith('kosten-sync.js')) res.setHeader('Cache-Control', 'no-cache');
+      if (p.endsWith('index.html') || p.endsWith('sw.js') || p.endsWith('kosten-sync.js') || p.endsWith('kosten-ki.js')) res.setHeader('Cache-Control', 'no-cache');
     },
   });
   // Kostenverfolgung: /kosten → /kosten/
