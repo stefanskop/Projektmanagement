@@ -485,6 +485,20 @@ function CompanyTab() {
         Text
         <LazyTextarea rows={7} value={s.mailBodyTemplate} onSave={(v) => setS({ mailBodyTemplate: v })} />
       </label>
+      <h3>Einladung zur nächsten Besprechung</h3>
+      <div className="muted small">Platzhalter: {'{projekt} {besprechung} {datum} {wochentag} {zeit} {ort} {hinweis} {firma}'}</div>
+      <label className="f">
+        Betreff
+        <LazyInput value={s.inviteSubjectTemplate} onSave={(v) => setS({ inviteSubjectTemplate: v })} />
+      </label>
+      <label className="f">
+        Text
+        <LazyTextarea rows={9} value={s.inviteBodyTemplate} onSave={(v) => setS({ inviteBodyTemplate: v })} />
+      </label>
+      <h3>Fotos</h3>
+      <label className="check" style={{ display: 'flex' }}>
+        <input type="checkbox" checked={s.photoGps !== false} onChange={(e) => setS({ photoGps: e.target.checked })} /> Aufnahmeort zu Fotos speichern (aus dem Foto, sonst Standort des Geräts beim Aufnehmen)
+      </label>
     </div>
   );
 }
@@ -637,6 +651,8 @@ function PdfTab() {
           {F({ k: 'priority', label: 'Priorität' })}
           {F({ k: 'due', label: 'Zu erledigen von / bis' })}
           {F({ k: 'planMarkers', label: 'Planmarker (Planausschnitt)' })}
+          {F({ k: 'costChange', label: 'Mehr-/Minderkosten (mit Summe)' })}
+          {F({ k: 'gps', label: 'Aufnahmeort der Fotos (GPS)' })}
         </div>
       </div>
     </>

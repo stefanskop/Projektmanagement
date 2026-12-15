@@ -25,6 +25,8 @@ export const DEFAULT_PDF: PdfLayout = {
     priority: true,
     due: true,
     planMarkers: true,
+    costChange: true,
+    gps: true,
   },
 };
 
@@ -77,6 +79,10 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'id' | 'type'> = {
   trades: ['Baumeister', 'Zimmermann', 'Dachdecker', 'Spengler', 'Elektro', 'HKLS', 'Trockenbau', 'Estrich', 'Bodenbeläge', 'Maler', 'Fenster', 'Tischler', 'Schlosser', 'Fliesen'],
   pdf: DEFAULT_PDF,
   mailSubjectTemplate: '{projekt} – {protokoll} vom {datum}',
+  inviteSubjectTemplate: '{projekt} – Einladung: {besprechung} am {datum}',
+  inviteBodyTemplate:
+    'Sehr geehrte Damen und Herren,\n\nwir laden Sie zu folgendem Termin zum Projekt {projekt} ein:\n\n{besprechung}\nDatum: {wochentag}, {datum}\nZeit: {zeit}\nOrt: {ort}\n{hinweis}\nDen Termin finden Sie auch im Anhang zur Übernahme in Ihren Kalender.\n\nMit freundlichen Grüßen\n{firma}',
+  photoGps: true,
   mailBodyTemplate:
     'Sehr geehrte Damen und Herren,\n\nanbei übermitteln wir Ihnen das {protokoll} vom {datum} zum Projekt {projekt}.\n\nMit freundlichen Grüßen\n{firma}',
 };

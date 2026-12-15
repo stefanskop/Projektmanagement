@@ -73,6 +73,8 @@ export interface PdfLayout {
     priority: boolean;
     due: boolean;
     planMarkers: boolean;
+    costChange: boolean;
+    gps: boolean;
   };
 }
 
@@ -99,6 +101,11 @@ export interface Settings extends BaseRecord {
   pdf: PdfLayout;
   mailSubjectTemplate: string;
   mailBodyTemplate: string;
+  /** Einladung zur nächsten Besprechung */
+  inviteSubjectTemplate: string;
+  inviteBodyTemplate: string;
+  /** Standort zu Fotos speichern (EXIF bzw. Gerät) */
+  photoGps: boolean;
 }
 
 /** Fachleistung/Gewerk einer Firma (ÖNORM B 1801-1 Kostenbereich + interne Büronummer) */
@@ -241,6 +248,8 @@ export interface Protocol extends BaseRecord {
     location: string;
     note: string;
     inviteeIds: string[];
+    /** zuletzt per Mail eingeladen (ISO-Zeitpunkt) */
+    invitedAt?: string | null;
   } | null;
   /** Reihenfolge-/Auswahl der Punkte: Punkte, die in diesem Protokoll erscheinen */
   itemIds: string[];
@@ -315,6 +324,27 @@ export interface Item extends BaseRecord {
   taskId?: string | null;
   /** Unterpunkt von (Punkt-ID) */
   parentId?: string | null;
+  /** Mehr- oder Minderkosten aus diesem Punkt */
+  costChange?: CostChange | null;
+}
+
+export type CostChangeStatus = 'angekuendigt' | 'angebot' | 'geprueft' | 'beauftragt' | 'abgelehnt';
+export const COST_STATUS_LABEL: Record<CostChangeStatus, string> = {
+  angekuendigt: 'angekündigt',
+  angebot: 'Angebot liegt vor',
+  geprueft: 'geprüft',
+  beauftragt: 'beauftragt',
+  abgelehnt: 'abgelehnt',
+};
+
+export interface CostChange {
+  kind: 'mehr' | 'minder';
+  /** Betrag netto in € (immer positiv; Vorzeichen ergibt sich aus kind) */
+  amount: number | null;
+  status: CostChangeStatus;
+  /** Nachtragsnummer / Angebotsnummer */
+  ref?: string;
+  note?: string;
 }
 
 export interface PlanMarker {
@@ -412,6 +442,19 @@ export interface FileMeta extends BaseRecord {
   origin?: 'galerie' | 'suche' | null;
   /** Aufnahme-/Ablagedatum (ISO), sonst createdAt */
   date?: string | null;
+  /** Aufnahmeort (Foto) */
+  gps?: FileGps | null;
+}
+
+export interface FileGps {
+  lat: number;
+  lng: number;
+  /** Genauigkeit in m (nur bei Gerätestandort) */
+  acc?: number | null;
+  /** exif = aus dem Foto, geraet = Standort des Geräts beim Hochladen */
+  source: 'exif' | 'geraet';
+  /** Aufnahmezeitpunkt laut Foto (ISO) */
+  takenAt?: string | null;
 }
 
 // ---- Terminplan ----

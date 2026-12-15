@@ -84,7 +84,7 @@ export function groupKey(item: Item, groupBy: GroupBy) {
   }
 }
 
-export const SNAPSHOT_FIELDS: (keyof Item)[] = ['title', 'status', 'priority', 'companyId', 'responsibleId', 'observerIds', 'itemType', 'trade', 'category', 'location', 'dueFrom', 'dueTo', 'doneAt', 'defectType', 'cost', 'fixedReportedAt', 'acceptedAt', 'parentId'];
+export const SNAPSHOT_FIELDS: (keyof Item)[] = ['title', 'status', 'priority', 'companyId', 'responsibleId', 'observerIds', 'itemType', 'trade', 'category', 'location', 'dueFrom', 'dueTo', 'doneAt', 'defectType', 'cost', 'fixedReportedAt', 'acceptedAt', 'parentId', 'costChange'];
 
 export function makeSnapshot(protocol: Protocol, items: Map<string, Item>) {
   const snap: Record<string, Partial<Item>> = {};
@@ -258,4 +258,9 @@ export function applyListOps(current: unknown[] | undefined, ops: { key: string;
     else out.push(v);
   }
   return out;
+}
+
+/** Eurobetrag im österreichischen Format „€ 1.250,50“ (Tausenderpunkt statt schmalem Leerzeichen, das nicht jede PDF-Schrift kennt) */
+export function fmtEur(n: number, digits = 2): string {
+  return (n < 0 ? '-' : '') + '€ ' + Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

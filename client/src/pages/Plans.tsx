@@ -1,7 +1,8 @@
 // Planverwaltung je Projekt
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { save, remove } from '../db';
+import { save, remove, getRec } from '../db';
+import { mapUrl, gpsText } from '../gps';
 import { api } from '../api';
 import { getBlob, syncNow, waitUploaded } from '../sync';
 import { useProjectData, useProjects, useGlobal, useSettings, addFile, blobToDataUrl, useFileUrl } from '../data';
@@ -574,6 +575,11 @@ function FileTile({ id, d, label, checked, onCheck, sub }: { id: string; d: D; l
   return (
     <div className={'doc-tile-w' + (checked ? ' on' : '')}>
       {onCheck && <input type="checkbox" className="doc-chk" checked={!!checked} onChange={(e) => onCheck(e.target.checked)} />}
+      {meta?.gps && (
+        <a className="doc-gps" href={mapUrl(meta.gps)} target="_blank" rel="noreferrer" title={`Aufnahmeort ${gpsText(meta.gps)}${meta.gps.source === 'geraet' ? ' (Gerätestandort)' : ''} – auf der Karte zeigen`}>
+          <i className="fa-solid fa-location-dot" />
+        </a>
+      )}
       <a className="doc-tile" href={url} target="_blank" rel="noreferrer" download={isImg ? undefined : meta?.name} title={meta?.name}>
         {isImg && url ? <img src={url} alt="" /> : <div className="doc-ico"><i className={'fa-regular ' + (meta?.mime === 'application/pdf' ? 'fa-file-pdf' : 'fa-file')} /></div>}
         <div className="doc-cap">
@@ -657,9 +663,10 @@ function GallerySection({ d }: { d: D }) {
     if (!files?.length) return;
     for (const [k, file] of Array.from(files).entries()) {
       setBusy(`Lade ${k + 1}/${files.length} …`);
-      const id = await addFile(file, d.project!.id, file.name);
+      const id = await addFile(file, d.project!.id, file.name, { gps: true });
       const lm = (file as File).lastModified;
-      await save<FileMeta>('file', id, { origin: 'galerie', date: lm ? new Date(lm).toISOString().slice(0, 10) : todayIso() });
+      const taken = (await getRec<FileMeta>(id))?.date;
+      await save<FileMeta>('file', id, { origin: 'galerie', date: taken || (lm ? new Date(lm).toISOString().slice(0, 10) : todayIso()) });
     }
     setBusy('');
   };
@@ -1120,7 +1127,7 @@ interface MailRow {
   error?: string;
   recipients: { email: string; name?: string; ok: boolean; error?: string; opened: number; firstOpened?: string; lastOpened?: string }[];
 }
-const KIND: Record<string, string> = { protokoll: 'Protokoll', plaene: 'Pläne', maengel: 'Mängelrüge', suche: 'Suchergebnis', sonstiges: 'Sonstiges' };
+const KIND: Record<string, string> = { protokoll: 'Protokoll', plaene: 'Pläne', maengel: 'Mängelrüge', einladung: 'Einladung', suche: 'Suchergebnis', sonstiges: 'Sonstiges' };
 const dt = (s?: string | null) => (s ? new Date(s).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' }) : '');
 
 function MailsSection({ d }: { d: D }) {

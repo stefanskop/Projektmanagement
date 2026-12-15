@@ -7,6 +7,7 @@ import { useProjectData, useGlobal, useSettings, addFile, blobToDataUrl, useFile
 import { generateProtocolPdf } from '../pdfgen';
 import { Modal, LazyInput, LazyTextarea, DateInput, ListSelect, ContactSelect } from '../components/ui';
 import { fetchWeather } from '../weather';
+import { buildIcs, textToBase64 } from '../ics';
 import { SyncBadge, useUser } from '../App';
 import {
   fmtDate,
@@ -419,8 +420,16 @@ export function DefaultsTab({ d, protocol, locked }: { d: D; protocol: Protocol;
 // ---------------------------------------------------------------- Nächste Besprechung
 export function NextMeetingTab({ d, protocol, locked }: { d: D; protocol: Protocol; locked: boolean }) {
   const { contactMap, companyMap } = useGlobal();
+  const settings = useSettings();
+  const typeName = settings.protocolTypes.find((t) => t.key === protocol.typeKey)?.name || protocol.typeKey;
+  const [invite, setInvite] = useState(false);
   const nm = protocol.nextMeeting || { date: '', timeFrom: protocol.timeFrom, timeTo: protocol.timeTo, location: protocol.location, note: '', inviteeIds: [] };
-  const set = (patch: Partial<NonNullable<Protocol['nextMeeting']>>) => save<Protocol>('protocol', protocol.id, { nextMeeting: { ...nm, ...patch } });
+  // frisch lesen, damit schnell hintereinander geänderte Felder sich nicht überschreiben
+  type NM = NonNullable<Protocol['nextMeeting']>;
+  const set = async (patch: Partial<NM> | ((cur: NM) => Partial<NM>)) => {
+    const cur = (await getRec<Protocol>(protocol.id))?.nextMeeting || nm;
+    await save<Protocol>('protocol', protocol.id, { nextMeeting: { ...cur, ...(typeof patch === 'function' ? patch(cur) : patch) } });
+  };
   const ids = d.project!.participants.map((p) => p.contactId);
   return (
     <div className="card">
@@ -465,13 +474,148 @@ export function NextMeetingTab({ d, protocol, locked }: { d: D; protocol: Protoc
               type="checkbox"
               disabled={locked}
               checked={nm.inviteeIds.includes(id)}
-              onChange={(e) => set({ inviteeIds: e.target.checked ? [...nm.inviteeIds, id] : nm.inviteeIds.filter((x) => x !== id) })}
+              onChange={(e) => {
+                const on = e.target.checked;
+                set((cur) => ({ inviteeIds: on ? [...cur.inviteeIds.filter((x) => x !== id), id] : cur.inviteeIds.filter((x) => x !== id) }));
+              }}
             />
             {contactName(c)} <span className="muted small">{c.companyId && companyMap.get(c.companyId)?.name}</span>
           </label>
         );
       })}
+      <h3>Einladung</h3>
+      <div className="tb-row" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <button className="btn primary" disabled={!nm.date} title={nm.date ? '' : 'Zuerst das Datum der nächsten Besprechung eintragen'} onClick={() => setInvite(true)}>
+          ✉ Einladung per E-Mail senden
+        </button>
+        {nm.invitedAt ? (
+          <span className="muted small">zuletzt eingeladen am {fmtDate(nm.invitedAt.slice(0, 10))} um {nm.invitedAt.slice(11, 16)} Uhr</span>
+        ) : (
+          <span className="muted small">{nm.date ? 'Noch keine Einladung versendet.' : 'Bitte zuerst das Datum eintragen.'}</span>
+        )}
+      </div>
+      {invite && <InviteDialog d={d} protocol={protocol} typeName={typeName} onClose={() => setInvite(false)} />}
     </div>
+  );
+}
+
+const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+
+/** Einladung zur nächsten Besprechung mit Kalendertermin (.ics) */
+export function InviteDialog({ d, protocol, typeName, onClose }: { d: D; protocol: Protocol; typeName: string; onClose: () => void }) {
+  const settings = useSettings();
+  const { contactMap } = useGlobal();
+  const nm = protocol.nextMeeting!;
+  const meeting = typeName.replace(/s?protokoll$/i, '').trim() || typeName;
+  const zeit = nm.timeFrom ? `${nm.timeFrom}${nm.timeTo ? '–' + nm.timeTo : ''} Uhr` : 'ganztägig';
+  const vars = {
+    projekt: d.project!.name,
+    besprechung: meeting,
+    datum: fmtDate(nm.date),
+    wochentag: WEEKDAYS[new Date(nm.date + 'T12:00:00').getDay()] || '',
+    zeit,
+    ort: nm.location || '',
+    hinweis: nm.note ? `\nHinweis: ${nm.note}\n` : '',
+    firma: settings.companyName,
+  };
+  const invitees = nm.inviteeIds.map((id) => contactMap.get(id)).filter((c) => !!c);
+  const candidates = invitees.filter((c) => c!.email);
+  const noMail = invitees.filter((c) => !c!.email);
+  // abgewählte Adressen merken, damit später Eingeladene automatisch angehakt sind
+  const [off, setOff] = useState<string[]>([]);
+  const to = candidates.map((c) => c!.email!).filter((m) => !off.includes(m));
+  const [extra, setExtra] = useState('');
+  const [subject, setSubject] = useState(fillTemplate(settings.inviteSubjectTemplate, vars));
+  const [body, setBody] = useState(fillTemplate(settings.inviteBodyTemplate, vars).replace(/\n{3,}/g, '\n\n'));
+  const [withIcs, setWithIcs] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const send = async () => {
+    setErr('');
+    try {
+      setBusy('Sende…');
+      const recipients = [...to, ...extra.split(/[,;\s]+/).filter((x) => x.includes('@'))];
+      const names: Record<string, string> = {};
+      for (const c of candidates) if (c?.email) names[c.email] = contactName(c);
+      const attachments = withIcs
+        ? [
+            {
+              filename: 'Einladung.ics',
+              base64: textToBase64(
+                buildIcs({
+                  uid: `${protocol.id}-naechste@projektmanagement`,
+                  date: nm.date,
+                  timeFrom: nm.timeFrom || undefined,
+                  timeTo: nm.timeTo || undefined,
+                  summary: `${d.project!.name} – ${meeting}`,
+                  location: nm.location || undefined,
+                  description: nm.note || undefined,
+                }),
+              ),
+            },
+          ]
+        : [];
+      const r = await api<{ sent: number; failed: number; error?: string }>('/api/mail/send', {
+        body: { to: recipients, names, subject, text: body, attachments, mode: 'anhang', projectId: protocol.projectId, protocolId: protocol.id, kind: 'einladung' },
+      });
+      await save<Protocol>('protocol', protocol.id, { nextMeeting: { ...((await getRec<Protocol>(protocol.id))?.nextMeeting || nm), invitedAt: new Date().toISOString() } });
+      alert(`Einladung an ${recipients.length} Empfänger versendet.${r.failed ? `\n${r.failed} fehlgeschlagen: ${r.error}` : ''}`);
+      onClose();
+    } catch (e: any) {
+      setErr(e.status ? e.message : e.message && !/fetch|network/i.test(e.message) ? e.message : 'Keine Verbindung zum Server – der Versand ist nur online möglich.');
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <Modal
+      title="Einladung zur nächsten Besprechung"
+      wide
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button className="btn primary" disabled={!!busy || (!to.length && !extra.includes('@'))} onClick={send}>
+            {busy || 'Einladung senden'}
+          </button>
+        </>
+      }
+    >
+      {err && <div className="notice red">{err}</div>}
+      <div className="notice">
+        <b>{meeting}</b> am {vars.wochentag}, {vars.datum}, {zeit}
+        {nm.location ? ` · ${nm.location}` : ''}
+      </div>
+      <h3>Empfänger (Eingeladene)</h3>
+      {!invitees.length && <div className="muted small">Noch niemand eingeladen – Personen oben unter „Eingeladen“ ankreuzen oder unten Adressen eintragen.</div>}
+      <div className="grid2">
+        {candidates.map((c) => (
+          <label key={c!.id} className="check">
+            <input type="checkbox" checked={to.includes(c!.email!)} onChange={(e) => setOff(e.target.checked ? off.filter((x) => x !== c!.email) : [...off, c!.email!])} />
+            {contactName(c)} <span className="muted small">{c!.email}</span>
+          </label>
+        ))}
+      </div>
+      {!!noMail.length && <div className="muted small">Ohne E-Mail-Adresse: {noMail.map((c) => contactName(c)).join(', ')}</div>}
+      <label className="f" style={{ marginTop: 8 }}>
+        Weitere Empfänger (durch Komma getrennt)
+        <input value={extra} onChange={(e) => setExtra(e.target.value)} />
+      </label>
+      <label className="f">
+        Betreff
+        <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+      </label>
+      <label className="f">
+        Text
+        <textarea rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={withIcs} onChange={(e) => setWithIcs(e.target.checked)} /> Kalendertermin (Einladung.ics) anhängen – lässt sich in Outlook, Google- und Apple-Kalender übernehmen
+      </label>
+      <div className="muted small">Eine Mail an alle (Empfänger im BCC). Vorlage unter Einstellungen → „Einladung zur nächsten Besprechung“.</div>
+    </Modal>
   );
 }
 

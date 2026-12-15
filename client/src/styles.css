@@ -876,3 +876,21 @@ button.g-done.on { background: #2e8b57; border-color: #2e8b57; }
 .postal-row { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .postal-row .warn { color: var(--red); }
 .xfer-list { max-height: 160px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+/* Fotos mit GPS */
+.gps-link { color: #be185d; padding: 0 4px; }
+.doc-tile-w { position: relative; }
+.doc-gps { position: absolute; right: 6px; top: 6px; z-index: 2; background: rgba(255,255,255,.92); color: #be185d; border-radius: 50%; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 0.8rem; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+/* Mehr- und Minderkosten */
+.cc-box.mehr { border-left: 3px solid #dc2626; }
+.cc-box.minder { border-left: 3px solid #16a34a; }
+.cc-badge { font-size: 0.72rem; font-weight: 700; padding: 0 4px; border-radius: 3px; margin-right: 4px; }
+.cc-badge.mehr { color: #b91c1c; background: #fee2e2; }
+.cc-badge.minder { color: #15803d; background: #dcfce7; }
+.cc-badge.rej { text-decoration: line-through; opacity: .6; }
+.cc-sums { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 10px; }
+.cc-sums > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; }
+.cc-plus { color: #b91c1c; }
+.cc-minus { color: #15803d; }
+.cc-rej td { text-decoration: line-through; color: var(--muted); }
+table.list td.r, table.list th.r { text-align: right; white-space: nowrap; }
+@media (max-width: 700px) { .cc-sums { grid-template-columns: repeat(2, 1fr); } }

@@ -38,6 +38,9 @@ Den gesamten Ordner bitte zusätzlich in **Hyper Backup** aufnehmen.
 - **Vorgaben für neue Punkte** je Protokoll (Firma, Typ, Gewerk, Zusatzfeld, Lage, Status, Priorität, Fälligkeit in Tagen).
 - **Kurzprotokoll** (Checkliste / To-do) mit Abhaken direkt in der Liste und kompakter PDF-Tabelle.
 - **Wetter** am Besprechungstag (Open-Meteo, aus PLZ/Ort der Projektadresse), **Empfänger für Postversand** mit Anschrift im PDF, Terminort per Klick (Projektadresse, Büro, Online).
+- **Einladung zur nächsten Besprechung per E-Mail** an die Eingeladenen, mit Kalendertermin (`Einladung.ics` für Outlook, Google- und Apple-Kalender). Betreff und Text sind unter Einstellungen als Vorlage hinterlegt; „zuletzt eingeladen am …“ wird angezeigt.
+- **Mehr- und Minderkosten** je Punkt (Art, Betrag netto, Status angekündigt/Angebot/geprüft/beauftragt/abgelehnt, Nachtrags-Nr., Bemerkung). Projektweite Übersicht mit Summen und CSV-Export, Filter in der Punktliste, Aufstellung mit Saldo im Protokoll-PDF.
+- **Fotos mit GPS:** Aufnahmeort und -zeit werden aus den Bilddaten (EXIF) gelesen, bei frisch aufgenommenen Fotos ohne Ortsangabe aus dem Gerätestandort (HTTPS nötig). Anzeige mit Kartenlink (OpenStreetMap) in Protokoll, Plänen & Dokumenten und im PDF; abschaltbar unter Einstellungen.
 - Offline-Betrieb: Alle Änderungen werden lokal gespeichert und bei Verbindung automatisch abgeglichen. Gleichzeitige Änderungen am selben Feld von zwei Geräten werden gemeldet.
 
 ## Kostenverfolgung Hochbau (`/kosten/`)
@@ -134,6 +137,5 @@ npm run build
 
 ## Fahrplan
 
-- **Phase 2:** Skizzen und Markierungen direkt im Foto, Import aus Baumaster-PDFs (Kontakte, offene Punkte), Einladung zur nächsten Besprechung per Mail.
-- **Phase 3:** Bautagebuch, Mängelmanagement mit Verortung im Plan, Planverwaltung.
-- **Phase 4:** Mehr- und Minderkosten, Bauzeitplan, Fotos mit GPS.
+- **Umgesetzt:** Skizzen und Markierungen im Foto, Import aus Baumaster-PDFs, Einladung zur nächsten Besprechung per Mail, Mängelmanagement mit Verortung im Plan, Planverwaltung, Bauzeitplan, Mehr- und Minderkosten, Fotos mit GPS.
+- **Nicht vorgesehen:** Bautagebuch.

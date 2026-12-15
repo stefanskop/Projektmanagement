@@ -106,7 +106,12 @@ export function mailRoutes(app: FastifyInstance) {
       const mode = b.mode === 'link' ? 'link' : 'anhang';
       const recipients = [...new Set((b.to || []).map((x) => String(x).trim()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)))];
       if (!recipients.length) return reply.code(400).send({ error: 'Keine gültige Empfängeradresse' });
-      const files: { filename: string; path?: string; content?: Buffer; id?: string }[] = (b.attachments || []).map((a) => ({ filename: a.filename, content: Buffer.from(a.base64, 'base64') }));
+      const files: { filename: string; path?: string; content?: Buffer; id?: string; contentType?: string }[] = (b.attachments || []).map((a) => ({
+        filename: a.filename,
+        content: Buffer.from(a.base64, 'base64'),
+        // Kalendereinladungen als UTF-8 kennzeichnen, damit Umlaute korrekt ankommen
+        contentType: /\.ics$/i.test(a.filename) ? 'text/calendar; charset=utf-8; method=PUBLISH' : undefined,
+      }));
       for (const f of b.fileIds || []) {
         if (!/^[a-zA-Z0-9-]{8,64}$/.test(f.id)) continue;
         const p = path.join(FILES_DIR, f.id.slice(0, 2), f.id);
@@ -163,7 +168,7 @@ export function mailRoutes(app: FastifyInstance) {
             replyTo: req.user!.email,
             subject: b.subject,
             text: b.text,
-            attachments: files.map((f) => ({ filename: f.filename, path: f.path, content: f.content })),
+            attachments: files.map((f) => ({ filename: f.filename, path: f.path, content: f.content, contentType: f.contentType })),
           });
           for (const to of recipients) log.push({ email: to, name: b.names?.[to], tokens: [], ok: true });
         }
