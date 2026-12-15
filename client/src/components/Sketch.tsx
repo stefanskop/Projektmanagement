@@ -170,7 +170,7 @@ export function SketchEditor({ fileId, projectId, onClose, onSaved }: { fileId: 
       const origMeta = await getRec<FileMeta>(origId);
       const name = (origMeta?.name || 'Foto').replace(/(_skizze)?\.[^.]+$/, '') + '_skizze.jpg';
       const newId = await addFile(new File([blob], name, { type: 'image/jpeg' }), projectId, name);
-      await save<FileMeta>('file', newId, { sketch: { originalId: origId, shapes }, caption: origMeta?.caption || '' } as any);
+      await save<FileMeta>('file', newId, { sketch: { originalId: origId, shapes }, caption: origMeta?.caption || '', gps: origMeta?.gps ?? null, date: origMeta?.date ?? null } as any);
       onSaved(newId);
       onClose();
     } catch (e: any) {

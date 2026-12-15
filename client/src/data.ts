@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { ldb, save, putBlob, rowToBlob } from './db';
 import { getBlob } from './sync';
+import { readExifGps, deviceLocation } from './gps';
 import {
   normalize,
   DEFAULT_SETTINGS,
@@ -14,6 +15,7 @@ import {
   type Item,
   type Entry,
   type FileMeta,
+  type FileGps,
   type Plan,
   type Schedule,
   type Task,
@@ -140,15 +142,29 @@ export async function shrinkImage(file: Blob & { name?: string }, max = 2000, qu
 }
 
 /** Datei lokal ablegen und als Datensatz registrieren */
-export async function addFile(file: File | Blob, projectId: string | null, name?: string, opts: { keepOriginal?: boolean } = {}): Promise<string> {
+export async function addFile(file: File | Blob, projectId: string | null, name?: string, opts: { keepOriginal?: boolean; gps?: boolean } = {}): Promise<string> {
   const id = uuid();
+  // Aufnahmeort: vor dem Verkleinern lesen (dabei gehen die EXIF-Daten verloren)
+  const gpsP = opts.gps && (file.type.startsWith('image/') || isHeic(file as any)) ? photoGps(file) : Promise.resolve(null);
   const blob = opts.keepOriginal ? file : await shrinkImage(file);
   await putBlob(id, blob, false);
   let fname = name || (file as File).name || 'Datei';
   if (blob.type === 'image/jpeg' && /\.(heic|heif|png)$/i.test(fname)) fname = fname.replace(/\.[^.]+$/, '.jpg');
   const mime = blob.type || (isHeic(file as any) ? 'image/heic' : 'application/octet-stream');
-  await save<FileMeta>('file', id, { name: fname, mime, size: blob.size } as any, projectId);
+  const gps = await gpsP;
+  await save<FileMeta>('file', id, { name: fname, mime, size: blob.size, ...(gps ? { gps, ...(gps.takenAt ? { date: gps.takenAt.slice(0, 10) } : {}) } : {}) } as any, projectId);
   return id;
+}
+
+/** GPS aus dem Foto; fehlt es und wurde das Foto gerade aufgenommen, den Gerätestandort verwenden */
+async function photoGps(file: Blob): Promise<FileGps | null> {
+  const st = normalize(((await ldb.records.get('settings')) || { id: 'settings', type: 'settings' }) as Settings);
+  if (st.photoGps === false) return null;
+  const exif = await readExifGps(file);
+  if (exif) return exif;
+  const lm = (file as File).lastModified;
+  if (lm && Date.now() - lm < 10 * 60 * 1000) return deviceLocation();
+  return null;
 }
 
 export function blobToDataUrl(b: Blob): Promise<string> {

@@ -136,6 +136,7 @@ export function ItemTransferDialog({
             defect: it.defect,
             defectType: it.defectType,
             cost: it.cost ?? null,
+            costChange: it.costChange ? { ...it.costChange } : null,
             planMarkers: same ? it.planMarkers || [] : [],
             taskId: same ? it.taskId ?? null : null,
             parentId: parentNew ?? null,
@@ -161,7 +162,7 @@ export function ItemTransferDialog({
                 const meta = d.fileMap.get(fid);
                 if (!b) continue;
                 const nf = await addFile(b, pid, meta?.name, { keepOriginal: true });
-                if (meta?.caption) await save<FileMeta>('file', nf, { caption: meta.caption });
+                if (meta?.caption || meta?.gps) await save<FileMeta>('file', nf, { caption: meta.caption || '', gps: meta.gps ?? null, date: meta.date ?? null });
                 fileIds.push(nf);
               }
           }

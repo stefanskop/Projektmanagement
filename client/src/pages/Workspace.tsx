@@ -16,6 +16,8 @@ import { CopyProtocolDialog, deleteProtocol } from '../components/ProtocolCopy';
 import { PlanViewer } from '../components/PlanViewer';
 import { AttendeesTab, HeadTab, NextMeetingTab, SendDialog, AdoptDialog, DefaultsTab } from './Protocol';
 import { ItemTransferDialog } from '../components/ItemTransfer';
+import { mapUrl, gpsText, deviceLocation } from '../gps';
+import { CostOverview } from '../components/CostOverview';
 import {
   fmtDate,
   todayIso,
@@ -45,6 +47,9 @@ import {
   addDays,
   MODE_LABEL,
   type Company,
+  type CostChange,
+  COST_STATUS_LABEL,
+  fmtEur,
 } from '../../../shared/src/index';
 
 type D = ReturnType<typeof useProjectData>;
@@ -137,7 +142,7 @@ export function Workspace() {
   }, [pid]);
   const [showClosed, setShowClosed] = usePref('pw.showClosed', true);
   const [creating, setCreating] = useState(false);
-  const [dialog, setDialog] = useState<'' | 'daten' | 'senden' | 'uebernehmen'>('');
+  const [dialog, setDialog] = useState<'' | 'daten' | 'senden' | 'uebernehmen' | 'kosten'>('');
   const [menu, setMenu] = useState<string | null>(null);
   const [copyOf, setCopyOf] = useState<Protocol | null>(null);
   const [busy, setBusy] = useState(false);
@@ -264,6 +269,9 @@ export function Workspace() {
           <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Abgeschlossene
         </label>
         <div className="grow" />
+        <button className="btn" onClick={() => setDialog('kosten')} title="Mehr- und Minderkosten aller Punkte des Projekts">
+          € Mehr-/Minderkosten
+        </button>
         {protocol && (
           <>
             <button className="btn" onClick={() => setDialog('daten')} title="Kopfdaten, Teilnehmer, nächste Besprechung">
@@ -444,6 +452,7 @@ export function Workspace() {
       {dialog === 'daten' && protocol && <ProtocolDialog d={d} protocol={protocol} locked={locked} onClose={() => setDialog('')} />}
       {dialog === 'senden' && protocol && <SendDialog d={d} protocol={protocol} typeName={typeName(protocol.typeKey)} onClose={() => setDialog('')} />}
       {dialog === 'uebernehmen' && protocol && <AdoptDialog d={d} protocol={protocol} onClose={() => setDialog('')} />}
+      {dialog === 'kosten' && <CostOverview d={d} onClose={() => setDialog('')} onOpen={(prid, iid, art) => (setDialog(''), select({ art: typeKey ? art : null, p: prid, i: iid }))} />}
       {copyOf && (
         <CopyProtocolDialog
           protocol={copyOf}
@@ -507,8 +516,9 @@ type ItemFilter = {
   prio: boolean;
   defect: boolean;
   neu: boolean;
+  cost?: boolean;
 };
-const NO_FILTER: ItemFilter = { status: [], companyId: '', responsibleId: '', itemType: '', trade: '', category: '', location: '', due: '', prio: false, defect: false, neu: false };
+const NO_FILTER: ItemFilter = { status: [], companyId: '', responsibleId: '', itemType: '', trade: '', category: '', location: '', due: '', prio: false, defect: false, neu: false, cost: false };
 const filterCount = (f: ItemFilter) => (Object.keys(NO_FILTER) as (keyof ItemFilter)[]).filter((k) => (Array.isArray(f[k]) ? (f[k] as any[]).length : !!f[k])).length;
 
 type CardCfg = { status: boolean; company: boolean; trade: boolean; category: boolean; itemType: boolean; due: boolean; files: boolean; text: boolean; neu: boolean };
@@ -599,6 +609,7 @@ function ItemsColumn({
     if (flt.prio && it.priority !== 'hoch') return false;
     if (flt.defect && !it.defect) return false;
     if (flt.neu && !isNew(it)) return false;
+    if (flt.cost && !it.costChange) return false;
     return true;
   };
   const shownCount = all.filter(match).length;
@@ -746,6 +757,9 @@ function ItemsColumn({
             <label className="check">
               <input type="checkbox" checked={flt.neu} onChange={(e) => setFlt({ neu: e.target.checked })} /> nur neue
             </label>
+            <label className="check">
+              <input type="checkbox" checked={!!flt.cost} onChange={(e) => setFlt({ cost: e.target.checked })} /> Mehr-/Minderkosten
+            </label>
             <span className="grow" />
             <button className="btn small ghost" disabled={!nf} onClick={() => setF(NO_FILTER)}>
               Zurücksetzen
@@ -819,6 +833,12 @@ function ItemsColumn({
                         <span>
                           {cfg.files && fc > 0 && <span title={`${fc} Anhänge`}>📎{fc} </span>}
                           {cfg.files && sc > 0 && <span title={`${sc} Unterpunkte`}>↳{sc} </span>}
+                          {it.costChange?.amount ? (
+                            <span className={'cc-badge ' + it.costChange.kind + (it.costChange.status === 'abgelehnt' ? ' rej' : '')} title={(it.costChange.kind === 'minder' ? 'Minderkosten' : 'Mehrkosten') + ' · ' + COST_STATUS_LABEL[it.costChange.status]}>
+                              {it.costChange.kind === 'minder' ? '−' : '+'}
+                              {eur0(it.costChange.amount)}
+                            </span>
+                          ) : null}
                           {it.priority === 'hoch' && <span className="prio-dot" title="Hohe Priorität" />}
                         </span>
                       </div>
@@ -1012,7 +1032,7 @@ export function ItemDetail({
     let targetId = target?.id;
     if (!targetId) targetId = await newEntry();
     const ids: string[] = [];
-    for (const f of Array.from(files)) ids.push(await addFile(f, protocol.projectId));
+    for (const f of Array.from(files)) ids.push(await addFile(f, protocol.projectId, undefined, { gps: true }));
     // aktuellen Stand frisch lesen (mehrere Uploads kurz hintereinander)
     const fresh = await getRec<Entry>(targetId);
     await save<Entry>('entry', targetId, { fileIds: [...(fresh?.fileIds || []), ...ids] });
@@ -1231,6 +1251,8 @@ export function ItemDetail({
       </div>
       <TaskLinkField d={d} taskId={item.taskId} disabled={ro} onChange={(p) => setItem(p)} />
 
+      <CostChangeBox item={item} ro={ro} onSet={(costChange) => setItem({ costChange })} />
+
       <div className="defect-box">
         <label className="check" style={{ margin: 0 }}>
           <input type="checkbox" disabled={ro} checked={!!item.defect} onChange={(e) => setItem({ defect: e.target.checked, ...(e.target.checked && !item.defectType ? { defectType: settings.defectTypes[0] } : {}) })} />
@@ -1429,6 +1451,24 @@ function Attachment({ id, meta, editable, origin, onRemove, onReplace, projectId
       <div className="att-cap">
         {editable ? <LazyInput value={meta?.caption || ''} placeholder="Anmerkung" onSave={(v) => save<FileMeta>('file', id, { caption: v })} /> : <span className="small">{meta?.caption}</span>}
         {origin && <span className="badge">{origin}</span>}
+        {isImg && meta?.gps && (
+          <a className="gps-link" href={mapUrl(meta.gps)} target="_blank" rel="noreferrer" title={`Aufnahmeort ${gpsText(meta.gps)}${meta.gps.source === 'geraet' ? ' (Gerätestandort)' : ''} – auf der Karte zeigen`}>
+            <i className="fa-solid fa-location-dot" />
+          </a>
+        )}
+        {editable && isImg && !meta?.gps && (
+          <button
+            className="btn small ghost"
+            title="Aktuellen Standort des Geräts als Aufnahmeort speichern"
+            onClick={async () => {
+              const g = await deviceLocation();
+              if (g) save<FileMeta>('file', id, { gps: g });
+              else alert('Standort nicht verfügbar. Bitte die Ortung für diese Seite im Browser erlauben.');
+            }}
+          >
+            <i className="fa-solid fa-location-crosshairs" />
+          </button>
+        )}
         {editable && isImg && (
           <button className="btn small ghost" title="Zeichnen / markieren" onClick={() => setSketch(true)}>
             ✎
@@ -1532,4 +1572,63 @@ export function statusPatch(item: Item, status: ItemStatus): Partial<Item> {
   if (status === 'erledigt' && item.defect && !item.acceptedAt) p.acceptedAt = t;
   if (status === 'offen') p.acceptedAt = null;
   return p;
+}
+
+const eur0 = (n: number) => fmtEur(n, 0);
+const parseEur = (v: string) => {
+  const t = v.replace(/[€\s]/g, '');
+  const n = parseFloat(t.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t);
+  return v.trim() && !isNaN(n) ? Math.abs(n) : null;
+};
+
+/** Mehr- oder Minderkosten, die aus einem Punkt entstehen */
+function CostChangeBox({ item, ro, onSet }: { item: Item; ro: boolean; onSet: (c: CostChange | null) => void }) {
+  const c = item.costChange;
+  // frisch lesen, damit schnell hintereinander geänderte Felder sich nicht überschreiben
+  const set = async (patch: Partial<CostChange>) => {
+    const cur = (await getRec<Item>(item.id))?.costChange || c;
+    onSet({ kind: 'mehr', amount: null, status: 'angekuendigt', ...(cur || {}), ...patch });
+  };
+  if (!c && ro) return null;
+  return (
+    <div className={'defect-box cc-box' + (c ? ' ' + c.kind : '')}>
+      <label className="check" style={{ margin: 0 }}>
+        <input type="checkbox" disabled={ro} checked={!!c} onChange={(e) => onSet(e.target.checked ? { kind: 'mehr', amount: null, status: 'angekuendigt' } : null)} />
+        <b>Mehr- oder Minderkosten</b>
+      </label>
+      {c && (
+        <div className="fields" style={{ marginTop: 8 }}>
+          <label className="f">
+            Art
+            <select disabled={ro} value={c.kind} onChange={(e) => set({ kind: e.target.value as CostChange['kind'] })}>
+              <option value="mehr">Mehrkosten</option>
+              <option value="minder">Minderkosten</option>
+            </select>
+          </label>
+          <label className="f">
+            Betrag netto (€)
+            <LazyInput key={String(c.amount)} disabled={ro} inputMode="decimal" placeholder="z.B. 1.250,00" value={c.amount != null ? c.amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''} onSave={(v) => set({ amount: parseEur(v) })} />
+          </label>
+          <label className="f">
+            Status
+            <select disabled={ro} value={c.status} onChange={(e) => set({ status: e.target.value as CostChange['status'] })}>
+              {Object.entries(COST_STATUS_LABEL).map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="f">
+            Nachtrags-/Angebotsnr.
+            <LazyInput disabled={ro} value={c.ref || ''} onSave={(v) => set({ ref: v.trim() })} />
+          </label>
+          <label className="f" style={{ gridColumn: '1 / -1' }}>
+            Bemerkung
+            <LazyInput disabled={ro} value={c.note || ''} placeholder="z.B. Grund, Berechnungsgrundlage" onSave={(v) => set({ note: v.trim() })} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
 }

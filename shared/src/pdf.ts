@@ -1,7 +1,8 @@
 // Erzeugt die pdfmake-Dokumentdefinition eines Protokolls.
 // Läuft identisch im Browser (auch offline) und könnte serverseitig genutzt werden.
 import type { Settings, Project, Protocol, Item, Entry, Contact, Company, FileMeta } from './model';
-import { fmtDate, contactName, groupedItems, entriesForItemInProtocol, isSubItem } from './logic';
+import { COST_STATUS_LABEL } from './model';
+import { fmtDate, contactName, groupedItems, entriesForItemInProtocol, isSubItem, fmtEur } from './logic';
 import { richTextToPlain } from './richtext';
 import { richTextToPdf } from './richtext';
 
@@ -208,6 +209,14 @@ export function buildProtocolPdf(ctx: PdfContext): any {
     }
   }
 
+  // ---------- Mehr- und Minderkosten ----------
+  if (L.fields.costChange !== false) {
+    const rows = groupedItems(protocol, ctx.items)
+      .flatMap((g) => g.items)
+      .filter((i) => i.costChange && i.costChange.amount);
+    if (rows.length) content.push(costSummary(ctx, rows));
+  }
+
   // ---------- Endtext ----------
   const endText = protocol.endText ?? settings.endText;
   content.push({ text: 'Endtext', color: LINK, fontSize: 10.5, margin: [0, 18, 0, 2] });
@@ -338,6 +347,16 @@ function itemBlock(ctx: PdfContext, it: Item, accent: string): any {
             { text: String(picNo), alignment: 'center', fontSize: 8, margin: [0, 0, 0, 2] },
             { image: img, fit: [w, w * 1.35], alignment: 'center' },
             meta?.caption ? { text: meta.caption, fontSize: 7.5, alignment: 'center', margin: [0, 2, 0, 0] } : null,
+            F.gps !== false && meta?.gps
+              ? {
+                  text: `${meta.gps.takenAt ? fmtDate(meta.gps.takenAt) + ' ' + meta.gps.takenAt.slice(11, 16) + ' · ' : ''}GPS ${meta.gps.lat.toFixed(5)}, ${meta.gps.lng.toFixed(5)}`,
+                  link: `https://www.openstreetmap.org/?mlat=${meta.gps.lat}&mlon=${meta.gps.lng}#map=19/${meta.gps.lat}/${meta.gps.lng}`,
+                  fontSize: 6.5,
+                  color: LINK,
+                  alignment: 'center',
+                  margin: [0, 1, 0, 0],
+                }
+              : null,
           ].filter(Boolean),
           width: w,
           margin: [0, 6, 6, 0],
@@ -360,6 +379,19 @@ function itemBlock(ctx: PdfContext, it: Item, accent: string): any {
   if (F.trade) add('Gewerk', it.trade, false);
   if (F.category) add('Zusatzfeld', it.category, false);
   if (F.location || it.defect) add('Lage', it.location, false);
+  const cc = it.costChange;
+  if (F.costChange !== false && cc && (cc.amount || cc.ref)) {
+    meta.push([
+      { text: cc.kind === 'minder' ? 'Minder-\nkosten' : 'Mehr-\nkosten', fontSize: 7, margin: [0, 1, 0, 0] },
+      {
+        stack: [
+          { text: cc.amount != null ? (cc.kind === 'minder' ? '− ' : '+ ') + eur(cc.amount) + ' netto' : '–', fontSize: 8.5, bold: true, color: cc.kind === 'minder' ? '#15803d' : RED },
+          { text: [COST_STATUS_LABEL[cc.status] || cc.status, cc.ref ? 'Nr. ' + cc.ref : ''].filter(Boolean).join(' · '), fontSize: 7.5 },
+          cc.note ? { text: cc.note, fontSize: 7.5, color: GREY } : null,
+        ].filter(Boolean),
+      },
+    ]);
+  }
   if (it.defect) {
     add('Mangelart', it.defectType, false);
     if (it.cost) add('Abzug/Kosten', it.cost.toLocaleString('de-AT', { style: 'currency', currency: 'EUR' }), false);
@@ -455,5 +487,61 @@ function checklistTable(ctx: PdfContext, groups: { key: string; items: Item[] }[
     },
     margin: [0, 12, 0, 0],
     pageBreak: pageBreak ? 'before' : undefined,
+  };
+}
+
+const eur = (n: number) => fmtEur(n);
+
+/** Aufstellung der Mehr- und Minderkosten dieses Protokolls mit Summen (abgelehnte zählen nicht) */
+function costSummary(ctx: PdfContext, rows: Item[]): any {
+  const h = (t: string, align = 'left') => ({ text: t, bold: true, fontSize: 8, alignment: align });
+  const body: any[] = [[h('Nr.'), h('Punkt'), h('Firma'), h('Status'), h('Mehrkosten', 'right'), h('Minderkosten', 'right')]];
+  let plus = 0;
+  let minus = 0;
+  for (const it of rows) {
+    const c = it.costChange!;
+    const counts = c.status !== 'abgelehnt';
+    if (counts) c.kind === 'minder' ? (minus += c.amount || 0) : (plus += c.amount || 0);
+    const style = counts ? {} : { color: GREY, decoration: 'lineThrough' };
+    body.push([
+      { text: it.code, fontSize: 7.5, color: LINK },
+      { text: it.title + (c.ref ? ` (Nr. ${c.ref})` : ''), fontSize: 8 },
+      { text: it.companyId ? ctx.companies.get(it.companyId)?.name || '' : 'Projektteam', fontSize: 7.5 },
+      { text: COST_STATUS_LABEL[c.status] || c.status, fontSize: 7.5 },
+      { text: c.kind === 'mehr' ? eur(c.amount || 0) : '', fontSize: 8, alignment: 'right', ...style },
+      { text: c.kind === 'minder' ? eur(c.amount || 0) : '', fontSize: 8, alignment: 'right', ...style },
+    ]);
+  }
+  body.push([
+    { text: 'Summe (ohne abgelehnte)', bold: true, fontSize: 8, colSpan: 4 },
+    '',
+    '',
+    '',
+    { text: eur(plus), bold: true, fontSize: 8, alignment: 'right', color: RED },
+    { text: eur(minus), bold: true, fontSize: 8, alignment: 'right', color: '#15803d' },
+  ]);
+  body.push([
+    { text: 'Saldo netto', bold: true, fontSize: 9, colSpan: 4 },
+    '',
+    '',
+    '',
+    { text: (plus - minus >= 0 ? '+ ' : '− ') + eur(Math.abs(plus - minus)), bold: true, fontSize: 9, alignment: 'right', colSpan: 2 },
+    '',
+  ]);
+  return {
+    stack: [
+      { text: 'Mehr- und Minderkosten', color: LINK, fontSize: 10.5, margin: [0, 18, 0, 2] },
+      {
+        table: { headerRows: 1, widths: [62, '*', 100, 70, 62, 62], body, dontBreakRows: true },
+        layout: {
+          hLineWidth: (i: number, n: any) => (i === 0 ? 0 : i >= n.table.body.length - 2 ? 0.8 : 0.4),
+          vLineWidth: () => 0,
+          hLineColor: () => LINE,
+          paddingTop: () => 3,
+          paddingBottom: () => 3,
+        },
+      },
+      { text: 'Beträge netto. Angekündigte Beträge sind Schätzungen bis zur Prüfung des Angebots.', fontSize: 7, color: GREY, margin: [0, 3, 0, 0] },
+    ],
   };
 }
