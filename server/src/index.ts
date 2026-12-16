@@ -3,7 +3,7 @@ import fastifyStatic from '@fastify/static';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { scheduleBackups } from './db';
+import { db, scheduleBackups } from './db';
 import { authRoutes, ensureAdmin } from './auth';
 import { syncRoutes, ensureSettings } from './sync';
 import { fileRoutes } from './files';
@@ -60,3 +60,23 @@ if (clientDir) {
 
 const port = parseInt(process.env.PORT || '8080', 10);
 app.listen({ port, host: '0.0.0.0' }).then(() => console.log(`Projektmanagement läuft auf Port ${port}`));
+
+/**
+ * Sauber beenden bei SIGTERM/SIGINT (docker stop, Synology Container Manager „Stoppen“).
+ * Als PID 1 im Container ignoriert Node diese Signale sonst – der Container ließe sich nur per Kill beenden.
+ * Verbindungen werden getrennt und die Datenbank geschlossen; nach 8 Sekunden wird hart beendet.
+ */
+let beendet = false;
+const beenden = (signal: string) => {
+  if (beendet) return;
+  beendet = true;
+  console.log(`${signal} empfangen – Projektmanagement wird beendet`);
+  setTimeout(() => process.exit(0), 8000).unref();
+  app.server.closeAllConnections?.();
+  app.close()
+    .then(() => { try { db.close(); } catch { /* bereits geschlossen */ } })
+    .catch((e) => console.error(e))
+    .finally(() => process.exit(0));
+};
+process.on('SIGTERM', () => beenden('SIGTERM'));
+process.on('SIGINT', () => beenden('SIGINT'));
