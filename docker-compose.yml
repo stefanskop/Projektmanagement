@@ -6,6 +6,9 @@ services:
     pull_policy: always
     container_name: protokollwesen
     restart: unless-stopped
+    # Signale (Stoppen im Container Manager) sauber an das Programm weiterreichen
+    init: true
+    stop_grace_period: 15s
     ports:
       - "8080:8080"
     volumes:
